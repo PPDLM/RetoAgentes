@@ -2,6 +2,7 @@ from collections import deque
 import json
 import mesa
 from mesa.time import Priority
+import earthquake  # terremoto, evacuación e inspección (Max)
 
 ESTADOS_UNITY = {
     "En camino": "en_route",
@@ -373,13 +374,8 @@ class ProcesoElectoralModel(mesa.Model):
                 priority=Priority.DEFAULT,
             )
 
-        # Programar evento externo (terremoto) con prioridad alta
-        tiempo_terremoto = self.random.randint(10, 25)
-        self.schedule_event(
-            self.evento_terremoto,
-            at=tiempo_terremoto,
-            priority=Priority.LOW,
-        )
+        # Programar evento externo (terremoto): lee earthquake_mode del /init (earthquake.py, Max)
+        earthquake.programar(self)
 
     # =========================================================================
     # FASE 1 DEL /sync: LEER REPORTES DE UNITY
@@ -582,54 +578,10 @@ class ProcesoElectoralModel(mesa.Model):
     # --- Evento externo: Terremoto ---
 
     def evento_terremoto(self) -> None:
-        print(f"{self.time:5.1f} | ALERTA: TERREMOTO")
-        print("        La casilla se evacúa y la votación se detiene.")
+        earthquake.terremoto(self)  # eventos en formato del contrato para que Unity los lea
 
-        # Evacuar a quienes están dentro de la casilla usando AgentSet.select()
-        # select() devuelve un nuevo AgentSet con los agentes que cumplen la condición, en este caso, los votantes que no están "En camino", "Finalizado" o "Abandonó"
-        en_sitio = self.agents.select(
-            lambda v: v.vivo and v.estado not in ["En camino", "Finalizado", "Abandonó"]
-        )
-        # Evacuar a los votantes en el sitio, cambiando su estado a "Evacuado", registrando la hora de salida y liberando cualquier recurso asignado
-        for v in en_sitio:
-            estado_anterior = v.estado
-            v.estado = "Evacuado"
-            v.salida = self.time
-            v.recurso_asignado = None
-            print(f"        Votante {v.unique_id:02d} evacuado (Estaba: {estado_anterior})")
-            v.mover_a(self.mapa_celdas["salida"])  # Ordena al votante moverse a la salida
-
-        # Cancelar todos los eventos futuros (incluyendo llegadas de quienes venían en camino)
-        for v in self.agents:
-            if v.evento_pendiente is not None:
-                v.evento_pendiente.cancel()
-                v.evento_pendiente = None
-            if v.estado == "En camino":
-                v.vivo = False
-                self.removed_ids.append(str(v.unique_id))
-
-        # Limpiar filas y liberar recursos
-        self.fila_verificacion.clear()
-        self.fila_mampara.clear()
-        self.fila_casilla.clear()
-        self.verificadores = [True] * len(self.verificadores)
-        self.mamparas = [True] * len(self.mamparas)
-        for c in self.casillas:
-            c.disponible = True
-
-        # Registrar el evento de terremoto en el historial para Unity
-        self.registrar_evento(
-            tipo="external_event",
-            votante=None,
-            subtipo="earthquake",
-            mensaje="ALERTA: TERREMOTO - Evacuación total de la casilla",
-        )
-        for v in en_sitio:
-            self.registrar_evento(
-                tipo="evacuated",
-                votante=v,
-                mensaje=f"Votante {v.unique_id:02d} evacuado",
-            )
+    def evento_inspeccion(self) -> None:
+        earthquake.inspeccion(self)  # el presidente revisa el salón después del sismo
 
     # --- Telemetría y puente hacia Unity ---
 
