@@ -4,6 +4,7 @@ from os import getenv
 from random import Random
 
 import mesa
+from mesa.agent import AgentSet
 from mesa.time import Priority, Schedule
 
 from personalidades import asignar_personalidad, seleccionar_voto, validar_configuracion
@@ -16,6 +17,16 @@ PREP_SUCCESS_PROBABILITY = 0.95
 PREP_RETRY_DELAY_STEPS = 1
 PREP_MAX_ATTEMPTS = 3
 ESTADOS_DE_SALIDA = ("Finalizado", "Abandonó", "Evacuado")
+
+# --- Funcionario de verificación (lista nominal) ---
+# SUPUESTO: probabilidad de que un votante no aparezca en la lista nominal de su casilla
+PROBABILIDAD_NO_EN_LISTA = 0.02
+# Valor del campo "reason" del evento "abandoned" cuando el funcionario rechaza al votante.
+# PENDIENTE: confirmar con Unity (Raymundo) qué valores acepta.
+MOTIVO_RECHAZO_LISTA = "not_in_voter_list"
+UMBRAL_FILA_LARGA = 5  # Desde cuántas personas en fila el funcionario agiliza la revisión
+POSICIONES_ATENCION_PREFERENTE = 3  # Hasta qué lugar de la fila busca adultos mayores para llamarlos primero
+DURACION_RECHAZO = 1  # Minutos que la mesa queda ocupada explicándole al votante por qué no puede votar
 
 ESTADOS_UNITY = {
     "En camino": "en_route",
@@ -83,6 +94,9 @@ class Votante(mesa.Agent):
         self.personalidad = asignar_personalidad(model.random_electoral)
         self.recurso_asignado: int | None = None # Índice del recurso (verificador, mampara o casilla) asignado al votante
         self.evento_pendiente = None # Referencia al evento programado en el calendario DEVS, para poder cancelarlo si es necesario
+        # Solo el funcionario lo descubre al revisar su credencial; se sortea con su propio flujo aleatorio
+        self.en_lista_nominal: bool = model.random_lista.random() >= PROBABILIDAD_NO_EN_LISTA
+        self.funcionario: "Funcionario | None" = None # Funcionario que lo está atendiendo en verificación
 
         # Estado físico y de navegación (sincronizado con Unity)
         self.vivo: bool = True
@@ -222,16 +236,8 @@ class Votante(mesa.Agent):
             if self.estado == "Yendo a verificación":
                 self.estado = "Verificando"
                 self.detener()
-                self.evento_pendiente = self.model.schedule_event(
-                    self.finalizar_verificacion,
-                    after=self.duracion_pendiente,
-                )
-                self.model.registrar_evento(
-                    tipo="verification_started",
-                    votante=self,
-                    station_id=f"V{self.recurso_asignado + 1}",
-                    mensaje=f"Votante {self.unique_id:02d} inicia verificación {self.recurso_asignado + 1}",
-                )
+                # Comunicación votante -> funcionario: "ya llegué a tu mesa"
+                self.funcionario.recibir_votante(self)
 
             elif self.estado == "Yendo a mampara":
                 self.estado = "En mampara"
@@ -262,25 +268,45 @@ class Votante(mesa.Agent):
                     mensaje=f"Votante {self.unique_id:02d} deposita voto en casilla {self.recurso_asignado + 1}",
                 )
 
-    # EVENTO 2: VERIFICACIÓN
-    # Evento de finalización de la verificación del votante, libera el verificador y pasa a la fila de mampara
-    def finalizar_verificacion(self) -> None:
-        self.evento_pendiente = None
-        idx = self.recurso_asignado
-        self.model.verificadores[idx] = True
+    # EVENTO 2: VERIFICACIÓN (la conduce el Funcionario)
+    # Mensaje funcionario -> votante: "pasa a mi mesa"
+    def recibir_llamado(self, funcionario: "Funcionario") -> None:
+        self.funcionario = funcionario
+        self.recurso_asignado = funcionario.estacion
+        self.estado = "Yendo a verificación"
+        self.mover_a(funcionario.celda)
+
+        if self.llego_a_destino:
+            self.iniciar_atencion_en_recurso()
+
+    # Mensaje funcionario -> votante: resultado de la revisión en la lista nominal.
+    # El votante reacciona: si lo aceptan se forma para la mampara, si no, se va de la casilla.
+    def recibir_veredicto(self, aceptado: bool, motivo: str | None = None) -> None:
+        station = self.funcionario.station_id
+        self.funcionario = None
         self.recurso_asignado = None
 
-        self.estado = "Esperando mampara"
-        self.model.fila_mampara.append(self)
-        self.model.registrar_evento(
-            tipo="FinVerificacion",
-            votante=self,
-            station_id=f"V{idx + 1}",
-            mensaje=f"Votante {self.unique_id:02d} termina verificación {idx + 1} y pasa a fila de mampara",
-        )
+        if aceptado:
+            self.estado = "Esperando mampara"
+            self.model.fila_mampara.append(self)
+            self.model.registrar_evento(
+                tipo="FinVerificacion",
+                votante=self,
+                station_id=station,
+                mensaje=f"Votante {self.unique_id:02d} termina verificación {station[1:]} y pasa a fila de mampara",
+            )
+            return
 
-        self.model.asignar_verificadores()
-        self.model.asignar_mamparas()
+        self.estado = "Abandonó"
+        self.salida = self.model.time
+        self.mover_a(self.model.mapa_celdas["salida"])
+        self.model.registrar_evento(
+            tipo="abandoned",
+            votante=self,
+            station_id=station,
+            reason=motivo,
+            mensaje=f"Votante {self.unique_id:02d} no está en la lista nominal y sale de la casilla",
+        )
 
     # EVENTO 3: MAMPARA
     def finalizar_mampara(self) -> None:
@@ -324,6 +350,113 @@ class Votante(mesa.Agent):
             mensaje=f"Votante {self.unique_id:02d} deposita voto y sale de la casilla",
         )
         self.model.asignar_casillas()
+
+
+class Funcionario(mesa.Agent):
+    """Funcionario de casilla que revisa credenciales contra la lista nominal en una mesa de verificación (V1–V3).
+
+    Estados: Libre -> Llamando -> Revisando credencial -> Aceptando | Rechazando -> Libre,
+    y desde cualquiera pasa a Evacuando si hay terremoto (estado final).
+    Nunca se reporta a Unity como agente; Unity solo ve sus eventos (verification_started).
+    """
+
+    def __init__(self, model: "ProcesoElectoralModel", estacion: int):
+        super().__init__(model)
+        self.estacion = estacion # Índice de su mesa de verificación (0, 1, 2)
+        self.station_id = f"V{estacion + 1}"
+        self.celda: list[int] = list(model.mapa_celdas["verificadores"][estacion])
+        self.estado = "Libre"
+        self.votante_actual: Votante | None = None
+        self.evento_pendiente = None # Su evento DEVS (fin de revisión o de rechazo), para poder cancelarlo
+        self.duracion_revision: int = 0
+        self.atendidos = 0 # Votantes aceptados
+        self.rechazados = 0 # Votantes que no estaban en la lista nominal
+
+    @property
+    def libre(self) -> bool:
+        return self.estado == "Libre"
+
+    # --- Reglas de decisión ---
+
+    # R1: Percibe la fila y decide a quién llamar.
+    # Atención preferente: si hay un adulto mayor entre los primeros lugares lo llama a él, si no, al primero.
+    def elegir_votante(self, fila: deque["Votante"]) -> int:
+        for i, votante in enumerate(list(fila)[:POSICIONES_ATENCION_PREFERENTE]):
+            if votante.prioridad:
+                return i
+        return 0
+
+    # R2: Decide cuánto tarda la revisión según lo que percibe.
+    # Si la fila es larga agiliza (-1 min); si el votante es adulto mayor le ayuda (+1 min).
+    def decidir_duracion(self, votante: "Votante", largo_fila: int) -> int:
+        duracion = self.random.randint(2, 7)
+        if largo_fila >= UMBRAL_FILA_LARGA:
+            duracion -= 1
+        if votante.prioridad:
+            duracion += 1
+        return max(1, duracion)
+
+    # --- Acciones y comunicación con el votante ---
+
+    def llamar_siguiente(self) -> None:
+        fila = self.model.fila_verificacion
+        if not self.libre or not fila:
+            return
+        largo_fila = len(fila)
+        idx = self.elegir_votante(fila)
+        votante = fila[idx]
+        del fila[idx]
+
+        self.votante_actual = votante
+        self.estado = "Llamando"
+        self.duracion_revision = self.decidir_duracion(votante, largo_fila)
+        votante.recibir_llamado(self) # Mensaje funcionario -> votante: "pasa a mi mesa"
+
+    # Mensaje votante -> funcionario: el votante ya está en la mesa (Unity confirmó que llegó)
+    def recibir_votante(self, votante: "Votante") -> None:
+        if votante is not self.votante_actual or self.estado != "Llamando":
+            return
+        self.estado = "Revisando credencial"
+        self.evento_pendiente = self.model.schedule_event(self.terminar_revision, after=self.duracion_revision)
+        self.model.registrar_evento(
+            tipo="verification_started",
+            votante=votante,
+            station_id=self.station_id,
+            mensaje=f"Votante {votante.unique_id:02d} inicia verificación {self.estacion + 1}",
+        )
+
+    # R3: Al terminar la revisión busca al votante en la lista nominal y le avisa el resultado
+    def terminar_revision(self) -> None:
+        self.evento_pendiente = None
+        votante = self.votante_actual
+        self.votante_actual = None
+
+        if votante.en_lista_nominal:
+            self.estado = "Aceptando"
+            self.atendidos += 1
+            votante.recibir_veredicto(aceptado=True)
+            self.estado = "Libre"
+            self.model.asignar_verificadores()
+            self.model.asignar_mamparas()
+        else:
+            # R4: el rechazo ocupa la mesa un momento más mientras le explica
+            self.estado = "Rechazando"
+            self.rechazados += 1
+            votante.recibir_veredicto(aceptado=False, motivo=MOTIVO_RECHAZO_LISTA)
+            self.evento_pendiente = self.model.schedule_event(self.terminar_rechazo, after=DURACION_RECHAZO)
+
+    def terminar_rechazo(self) -> None:
+        self.evento_pendiente = None
+        self.estado = "Libre"
+        self.model.asignar_verificadores()
+
+    # R5: Con el terremoto deja lo que esté haciendo y evacúa
+    def evacuar(self) -> None:
+        if self.evento_pendiente is not None:
+            self.evento_pendiente.cancel()
+            self.evento_pendiente = None
+        self.votante_actual = None
+        self.estado = "Evacuando"
 
 
 class ProcesoElectoralModel(mesa.Model):
@@ -377,6 +510,8 @@ class ProcesoElectoralModel(mesa.Model):
         validar_configuracion(self.candidatos)
         # Deriva un flujo electoral sin consumir sorteos de la jornada ni del robo.
         self.random_electoral = Random(f"electoral:{self.random.getstate()!r}")
+        # Otro flujo derivado para la lista nominal, así cambiar su probabilidad no altera el resto de la jornada
+        self.random_lista = Random(f"lista_nominal:{self.random.getstate()!r}")
         self.edad_min = edad_min
         self.edad_max = edad_max
         self.edad_prioridad = edad_prioridad
@@ -391,8 +526,8 @@ class ProcesoElectoralModel(mesa.Model):
         self._costos_unity = False
         self.umbral_congestion: float = 0.85
 
-        # Recursos de la casilla
-        self.verificadores = [True] * num_verificadores
+        # Recursos de la casilla (las mesas de verificación las atienden agentes Funcionario)
+        self.num_verificadores = num_verificadores
         self.mamparas = [True] * num_mamparas
         self.casillas = [Casilla(i + 1, self.candidatos) for i in range(num_casillas)]
 
@@ -410,15 +545,17 @@ class ProcesoElectoralModel(mesa.Model):
             # DataCollector de Mesa para recolectar métricas del modelo y de los agentes,
             #  que se pueden usar para análisis y visualización en Python
             model_reporters={
-                "Finalizados": lambda m: len(m.agents.select(lambda a: a.estado == "Finalizado")),
-                "Abandonaron": lambda m: len(m.agents.select(lambda a: a.estado == "Abandonó")),
-                "Evacuados": lambda m: len(m.agents.select(lambda a: a.estado == "Evacuado")),
+                "Finalizados": lambda m: len(m.votantes.select(lambda a: a.estado == "Finalizado")),
+                "Abandonaron": lambda m: len(m.votantes.select(lambda a: a.estado == "Abandonó")),
+                "Evacuados": lambda m: len(m.votantes.select(lambda a: a.estado == "Evacuado")),
                 "EnFilaVerificacion": lambda m: len(m.fila_verificacion),
+                "RechazadosListaNominal": lambda m: sum(f.rechazados for f in m.funcionarios),
+                "FuncionariosLibres": lambda m: sum(f.libre for f in m.funcionarios),
             },
-            agent_reporters={
-                "Estado": "estado",
-                "Edad": "edad",
-                "Voto": "voto",
+            # Un reporte por tipo de agente, porque votantes y funcionarios tienen atributos distintos
+            agenttype_reporters={
+                Votante: {"Estado": "estado", "Edad": "edad", "Voto": "voto"},
+                Funcionario: {"Estado": "estado", "Atendidos": "atendidos", "Rechazados": "rechazados"},
             },
         )
         self.removed_ids: list[str] = []
@@ -427,8 +564,10 @@ class ProcesoElectoralModel(mesa.Model):
 
         # Crear agentes Votante y programar llegadas
         Votante.create_agents(model=self, n=self.num_votantes)
+        # Un Funcionario por mesa de verificación; se crean después para que los votantes conserven los ids 1..N
+        self.funcionarios: list[Funcionario] = [Funcionario(self, i) for i in range(num_verificadores)]
         tiempo_llegada = 0
-        for votante in self.agents:
+        for votante in self.votantes:
             tiempo_llegada += self.random.randint(1, 4)
             votante.evento_pendiente = self.schedule_event(
                 votante.llegar,
@@ -456,6 +595,11 @@ class ProcesoElectoralModel(mesa.Model):
                 priority=Priority.LOW,
             )
 
+    @property
+    def votantes(self) -> AgentSet:
+        """Solo los agentes Votante; los funcionarios nunca se cuentan ni se mandan a Unity."""
+        return self.agents_by_type.get(Votante) or AgentSet([], random=self.random)
+
     # =========================================================================
     # FASE 1 DEL /sync: LEER REPORTES DE UNITY
     # =========================================================================
@@ -475,7 +619,7 @@ class ProcesoElectoralModel(mesa.Model):
         )
         self._costos_unity = isinstance(raw_crowd, list)
 
-        agentes_por_id = {str(v.unique_id): v for v in self.agents}
+        agentes_por_id = {str(v.unique_id): v for v in self.votantes}
 
         reportes = payload.get("agents", [])
         if isinstance(reportes, dict):
@@ -583,7 +727,7 @@ class ProcesoElectoralModel(mesa.Model):
             return
         # Cerramos la entrada y dejamos que terminen los que ya están formados
         self.motivo_cierre = motivo
-        for votante in self.agents:
+        for votante in self.votantes:
             if votante.estado == "En camino" and votante.vivo:
                 if votante.evento_pendiente is not None:
                     votante.evento_pendiente.cancel()
@@ -601,11 +745,11 @@ class ProcesoElectoralModel(mesa.Model):
         if self.done:
             return
         if self.motivo_cierre is None:
-            sin_llegadas = not any(v.vivo and v.estado == "En camino" for v in self.agents)
+            sin_llegadas = not any(v.vivo and v.estado == "En camino" for v in self.votantes)
             if sin_llegadas or (self.minuto_cierre is not None and self.time >= self.minuto_cierre):
                 self.solicitar_cierre("end_of_day")
         # Cuando sale la última persona contamos las boletas que quedaron en las urnas
-        if self.motivo_cierre is None or any(v.vivo for v in self.agents):
+        if self.motivo_cierre is None or any(v.vivo for v in self.votantes):
             return
         if self.acta is None:
             # Contamos las boletas que quedaron en la urna después del robo
@@ -643,7 +787,7 @@ class ProcesoElectoralModel(mesa.Model):
     def _intentar_robo_boletas(self) -> None:
         if self.votos_robados or not self.puerta_abierta or self._votacion_suspendida:
             return
-        if not any(v.vivo and v.estado not in ("Finalizado", "Abandonó", "Evacuado") for v in self.agents):
+        if not any(v.vivo and v.estado not in ("Finalizado", "Abandonó", "Evacuado") for v in self.votantes):
             return
 
         urnas = [urna for urna in self.casillas if urna.depositados >= MIN_BALLOTS_IN_URN]
@@ -668,7 +812,7 @@ class ProcesoElectoralModel(mesa.Model):
 
     def _actualizar_navegacion_filas(self) -> None:
         # 1. Verificar timeout de traslado (5 minutos)
-        for v in list(self.agents):
+        for v in list(self.votantes):
             if v.vivo and v.estado in ESTADOS_DE_SALIDA:
                 v.pasos_en_transito += 1
                 if v.llego_a_destino or v.pasos_en_transito >= self.arrival_timeout_steps:
@@ -692,7 +836,7 @@ class ProcesoElectoralModel(mesa.Model):
                 punto = puntos_fila[min(idx, len(puntos_fila) - 1)]
                 votante.mover_a(punto)
 
-        for v in self.agents:
+        for v in self.votantes:
             if not v.vivo:
                 continue
             if not self.puerta_abierta and v.estado == "En camino":
@@ -708,21 +852,13 @@ class ProcesoElectoralModel(mesa.Model):
     def _elegir_recurso_menos_congestionado(self, disponibles: list[int], celdas_recurso: list[list[int]]) -> int:
         return min(disponibles, key=lambda idx: self._costo_celda(celdas_recurso[idx]))
     
+    # Los funcionarios libres llaman a la fila; primero el de la mesa menos congestionada
     def asignar_verificadores(self) -> None:
-        libres = [i for i, disp in enumerate(self.verificadores) if disp]
+        libres = [f.estacion for f in self.funcionarios if f.libre]
         while libres and self.fila_verificacion:
             idx = self._elegir_recurso_menos_congestionado(libres, self.mapa_celdas["verificadores"])
             libres.remove(idx)
-
-            votante = self.fila_verificacion.popleft()
-            self.verificadores[idx] = False
-            votante.recurso_asignado = idx
-            votante.duracion_pendiente = self.random.randint(2, 7)
-            votante.estado = "Yendo a verificación"
-            votante.mover_a(self.mapa_celdas["verificadores"][idx])
-
-            if votante.llego_a_destino:
-                votante.iniciar_atencion_en_recurso()
+            self.funcionarios[idx].llamar_siguiente()
 
     #  Asignación de mamparas
     def asignar_mamparas(self) -> None:
@@ -767,7 +903,7 @@ class ProcesoElectoralModel(mesa.Model):
 
         # Evacuar a quienes están dentro de la casilla usando AgentSet.select()
         # select() devuelve un nuevo AgentSet con los agentes que cumplen la condición, en este caso, los votantes que no están "En camino", "Finalizado" o "Abandonó"
-        en_sitio = self.agents.select(
+        en_sitio = self.votantes.select(
             lambda v: v.vivo and v.estado not in ["En camino", "Finalizado", "Abandonó"]
         )
         # Evacuar a los votantes en el sitio, cambiando su estado a "Evacuado", registrando la hora de salida y liberando cualquier recurso asignado
@@ -776,11 +912,12 @@ class ProcesoElectoralModel(mesa.Model):
             v.estado = "Evacuado"
             v.salida = self.time
             v.recurso_asignado = None
+            v.funcionario = None
             print(f"        Votante {v.unique_id:02d} evacuado (Estaba: {estado_anterior})")
             v.mover_a(self.mapa_celdas["salida"])  # Ordena al votante moverse a la salida
 
         # Cancelar todos los eventos futuros (incluyendo llegadas de quienes venían en camino)
-        for v in self.agents:
+        for v in self.votantes:
             if v.evento_pendiente is not None:
                 v.evento_pendiente.cancel()
                 v.evento_pendiente = None
@@ -792,7 +929,8 @@ class ProcesoElectoralModel(mesa.Model):
         self.fila_verificacion.clear()
         self.fila_mampara.clear()
         self.fila_casilla.clear()
-        self.verificadores = [True] * len(self.verificadores)
+        for funcionario in self.funcionarios:
+            funcionario.evacuar()
         self.mamparas = [True] * len(self.mamparas)
         for c in self.casillas:
             c.disponible = True
@@ -825,6 +963,7 @@ class ProcesoElectoralModel(mesa.Model):
         station_id: str | None = None,
         subtipo: str | None = None,
         votes_lost: int | None = None,
+        reason: str | None = None,
     ) -> None:
         print(f"[Min {self.time:4.0f}] {mensaje}")
         payload = {
@@ -839,6 +978,8 @@ class ProcesoElectoralModel(mesa.Model):
         if subtipo:
             payload["subtype"] = subtipo
             payload["type"] = subtipo
+        if reason is not None:
+            payload["reason"] = reason
         if votes_lost is not None:
             payload = {"event": tipo, "t": self.time, "station_id": station_id, "votes_lost": votes_lost}
         self.eventos_minuto.append(payload)
@@ -865,7 +1006,7 @@ class ProcesoElectoralModel(mesa.Model):
 
     def obtener_estadisticas(self) -> dict:
         # Sacamos el tiempo promedio solo de quienes terminaron de votar
-        grupos = dict(self.agents.groupby("estado"))
+        grupos = dict(self.votantes.groupby("estado"))
         finalizados = grupos.get("Finalizado", [])
         abandonaron = grupos.get("Abandonó", [])
         evacuados = grupos.get("Evacuado", [])
@@ -892,7 +1033,7 @@ class ProcesoElectoralModel(mesa.Model):
     def generar_respuesta_sync(self, *, unity: bool = False) -> dict:
         """Genera el payload exacto que devuelve POST /sync a Unity."""
         agentes_vivos = []
-        for v in self.agents:
+        for v in self.votantes:
             if not v.vivo or (unity and v.estado == "En camino"):
                 continue
             agentes_vivos.append({
@@ -929,7 +1070,7 @@ class ProcesoElectoralModel(mesa.Model):
         return respuesta
 
     def imprimir_resumen(self) -> None: # Imprime un resumen de la simulación, incluyendo estadísticas de votantes, resultados y conteo de votos por casilla
-        grupos = dict(self.agents.groupby("estado")) # Agrupa los agentes por su estado actual, 
+        grupos = dict(self.votantes.groupby("estado")) # Agrupa los agentes por su estado actual, 
         # lo que crea un diccionario donde la clave es el estado y el valor es una lista de agentes en ese estado
 
         finalizados = grupos.get("Finalizado", []) # Obtiene la lista de votantes que finalizaron, si no hay ninguno, devuelve una lista vacía
@@ -943,6 +1084,10 @@ class ProcesoElectoralModel(mesa.Model):
         print(f"Votantes que abandonaron: {len(abandonaron)}")
         print(f"Votantes evacuados: {len(evacuados)}")
         print(f"Votantes que no llegaron: {len(no_llegaron)}")
+
+        print("\nFUNCIONARIOS DE VERIFICACIÓN")
+        for f in self.funcionarios:
+            print(f"  {f.station_id}: {f.atendidos} aceptados, {f.rechazados} rechazados (estado: {f.estado})")
 
         tiempo_total = sum(v.salida - v.llegada for v in finalizados) # Calcula el tiempo total que tardaron los votantes en finalizar, 
         # sumando la diferencia entre la hora de salida y la hora de llegada para cada votante que finalizó

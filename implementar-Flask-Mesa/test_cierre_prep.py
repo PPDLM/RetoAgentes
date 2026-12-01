@@ -23,7 +23,7 @@ class CierrePrepTest(unittest.TestCase):
 
     def test_ordinario_drena_filas_y_cancela_llegadas(self):
         modelo = self.crear(5, minuto_cierre=2)
-        dentro, *pendientes = list(modelo.agents)
+        dentro, *pendientes = list(modelo.votantes)
         dentro.evento_pendiente.cancel()
         dentro.evento_pendiente = None
         dentro.estado = "Esperando verificación"
@@ -46,7 +46,7 @@ class CierrePrepTest(unittest.TestCase):
         for robados in (0, 2):
             with self.subTest(robados=robados):
                 modelo = self.crear(2)
-                for votante, voto in zip(list(modelo.agents), ("Candidato A", "Voto Nulo"), strict=True):
+                for votante, voto in zip(list(modelo.votantes), ("Candidato A", "Voto Nulo"), strict=True):
                     votante.evento_pendiente.cancel()
                     votante.estado, votante.recurso_asignado, votante.voto = "En casilla", 0, voto
                     votante.finalizar_casilla()
@@ -68,7 +68,7 @@ class CierrePrepTest(unittest.TestCase):
 
     def test_inseguro_espera_evacuacion(self):
         modelo = self.crear(2)
-        dentro, fuera = list(modelo.agents)
+        dentro, fuera = list(modelo.votantes)
         dentro.estado = "En mampara"
         dentro.elegir_candidato()
         modelo.evento_terremoto()

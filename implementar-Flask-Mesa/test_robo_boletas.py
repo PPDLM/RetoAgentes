@@ -22,7 +22,7 @@ class RoboBoletasTest(unittest.TestCase):
             return ProcesoElectoralModel(num_votantes=15, rng=semilla)
 
     def depositar(self, modelo, *votos):
-        disponibles = (v for v in modelo.agents if v.estado != "Finalizado")
+        disponibles = (v for v in modelo.votantes if v.estado != "Finalizado")
         for voto, votante in zip(votos, disponibles, strict=False):
             votante.evento_pendiente.cancel()
             votante.recurso_asignado = 0
@@ -46,7 +46,7 @@ class RoboBoletasTest(unittest.TestCase):
         for _ in range(25):
             modelo.leer_reportes({"agents": [
                 {"id": v.unique_id, "arrived": True, "pos": v.celda_destino}
-                for v in modelo.agents if v.vivo and v.orden == "move"
+                for v in modelo.votantes if v.vivo and v.orden == "move"
             ]})
             modelo.step()
         self.assertFalse(self.incidentes(modelo))
@@ -97,7 +97,7 @@ class RoboBoletasTest(unittest.TestCase):
                 self.depositar(modelo, "Voto Nulo")
                 if sismo:
                     modelo.evento_terremoto()
-                    next(v for v in modelo.agents if v.estado == "En camino").vivo = True
+                    next(v for v in modelo.votantes if v.estado == "En camino").vivo = True
                 else:
                     modelo.puerta_abierta = False
                 modelo._intentar_robo_boletas()

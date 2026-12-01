@@ -257,7 +257,7 @@ def get_agents():
             "y": v.pos[1],
             "estado": v.estado
         }
-        for v in modelo_actual.agents
+        for v in modelo_actual.votantes
         if v.vivo
     ]
     return jsonify({

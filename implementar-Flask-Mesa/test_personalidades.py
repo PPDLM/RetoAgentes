@@ -56,7 +56,7 @@ class PersonalidadesTest(unittest.TestCase):
 
     def test_decision_persistente_y_deposito_unico(self):
         modelo = ProcesoElectoralModel(num_votantes=3, rng=23)
-        votante, abandono, evacuacion = list(modelo.agents)
+        votante, abandono, evacuacion = list(modelo.votantes)
         perfil = votante.personalidad
         estado_azar_jornada = modelo.random.getstate()
         votante.elegir_candidato()
@@ -108,7 +108,7 @@ class PersonalidadesTest(unittest.TestCase):
             inicio = cliente.post("/init", json={"seed": semilla, "num_voters": 20})
             self.assertEqual(inicio.status_code, 200)
             comprobar_privacidad(inicio.json)
-            agentes = list(servidor.modelo_actual.agents)
+            agentes = list(servidor.modelo_actual.votantes)
             self.assertTrue(all(v.voto is None for v in agentes))
             perfiles = [v.personalidad for v in agentes]
             if perfiles_originales is None:
