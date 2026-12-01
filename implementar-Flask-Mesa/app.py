@@ -23,6 +23,14 @@ swagger = Swagger(app, template={
         "version": "1.1.0"
     }
 })
+MENSAJE_SIN_MODELO = "Modelo no inicializado. Llama primero a POST /init"
+
+
+def error_respuesta(code: str, error: str, status: int):
+    """Arma un ErrorResponse {error, code} como lo pide el contrato v1.1."""
+    return jsonify({"error": error, "code": code}), status
+
+
 # Instancia activa del modelo en memoria (un cliente Unity a la vez)
 modelo_actual: ProcesoElectoralModel | None = None
 bloqueo_modelo = Lock()
@@ -168,18 +176,30 @@ def sync_step():
       200:
         description: Estado actualizado del minuto siguiente (agents, removed, events, tally, stats).
       400:
-        description: El modelo no ha sido inicializado con POST /init.
+        description: bad_request — ack_step inválido, o modelo sin inicializar y ack_step 0.
       409:
-        description: Desincronización de pasos (step_mismatch). Unity debe reiniciar con POST /init.
+        description: Desincronización de pasos (step_mismatch), incluso si el servidor se reinició y ya no hay modelo. Unity debe reiniciar con POST /init.
     """
     global modelo_actual
     with bloqueo_modelo:
-        if modelo_actual is None:
-            return jsonify({"error": "Modelo no inicializado. Llama primero a POST /init"}), 400
-
         payload = request.get_json(silent=True) or {}
+        ack_step = payload.get("ack_step", 0) if isinstance(payload, dict) else None
 
-        ack_step = payload.get("ack_step", 0)
+        # ack_step tiene que ser un entero no negativo (bool no cuenta como entero)
+        if type(ack_step) is not int or ack_step < 0:
+            return error_respuesta("bad_request", "ack_step debe ser un entero no negativo.", 400)
+
+        if modelo_actual is None:
+            # Si Unity ya va en un paso > 0 es porque sí hizo /init y el servidor se reinició
+            # a media corrida; con 409 step_mismatch Unity vuelve a llamar /init por su cuenta
+            if ack_step > 0:
+                return jsonify({
+                    "error": "step_mismatch",
+                    "code": "step_mismatch",
+                    "expected_step": 0,
+                    "received_ack_step": ack_step,
+                }), 409
+            return error_respuesta("bad_request", MENSAJE_SIN_MODELO, 400)
 
 
         # Caso A (Replay): devolver la caché sin avanzar.
@@ -226,7 +246,7 @@ def get_agents():
         description: Modelo no inicializado.
     """
     if modelo_actual is None:
-        return jsonify({"error": "Modelo no inicializado. Llama primero a POST /init"}), 400
+        return error_respuesta("bad_request", MENSAJE_SIN_MODELO, 400)
 
 
 # Filtrar únicamente los votantes activos dentro del recinto
