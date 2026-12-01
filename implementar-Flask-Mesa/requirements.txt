@@ -1,0 +1,8 @@
+# Dependencias del servidor Flask + Mesa (instalar con: pip install -r requirements.txt)
+mesa==3.5.4
+flask==3.1.3
+flasgger==0.9.7.1
+# numpy lo usa calibrar_personalidades.py
+numpy==2.5.3
+# Solo para correr los tests
+pytest==9.2.0
