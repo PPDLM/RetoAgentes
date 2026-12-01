@@ -9,6 +9,7 @@ from mesa.time import Priority, Schedule
 
 from personalidades import asignar_personalidad, seleccionar_voto, validar_configuracion
 from acta_electoral import ActaElectoral
+from config_casilla import CANDIDATOS, PROBABILIDAD_NO_EN_LISTA
 
 BALLOT_THEFT_PROBABILITIES = {"off": 0.0, "realistic": 0.0005, "high_risk": 0.05, "demo": 0.80}
 BALLOT_LOSS_PROBABILITY = 0.25
@@ -19,8 +20,7 @@ PREP_MAX_ATTEMPTS = 3
 ESTADOS_DE_SALIDA = ("Finalizado", "Abandonó", "Evacuado")
 
 # --- Funcionario de verificación (lista nominal) ---
-# SUPUESTO: probabilidad de que un votante no aparezca en la lista nominal de su casilla
-PROBABILIDAD_NO_EN_LISTA = 0.02
+# PROBABILIDAD_NO_EN_LISTA viene de config_casilla.py (supuesto documentado ahí)
 # Valor del campo "reason" del evento "abandoned" cuando el funcionario rechaza al votante.
 # PENDIENTE: confirmar con Unity (Raymundo) qué valores acepta.
 MOTIVO_RECHAZO_LISTA = "not_in_voter_list"
@@ -506,7 +506,7 @@ class ProcesoElectoralModel(mesa.Model):
         self.resultado_prep: bool | None = None
         self.siguiente_prep: float | None = None
         self.num_votantes = num_votantes # Número total de votantes que llegarán a la casilla
-        self.candidatos = candidatos or ["Candidato A", "Candidato B", "Candidato C"] # Lista de candidatos disponibles para la votación
+        self.candidatos = candidatos or list(CANDIDATOS) # Lista de candidatos disponibles para la votación
         validar_configuracion(self.candidatos)
         # Deriva un flujo electoral sin consumir sorteos de la jornada ni del robo.
         self.random_electoral = Random(f"electoral:{self.random.getstate()!r}")

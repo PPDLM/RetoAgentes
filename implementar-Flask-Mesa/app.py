@@ -1,6 +1,7 @@
 from flask import Flask, jsonify, redirect, request
 from flasgger import Swagger
 from proceso_electoral_mflask import ProcesoElectoralModel
+from config_casilla import NUM_VOTANTES
 import json
 from os import getenv
 from pathlib import Path
@@ -105,7 +106,7 @@ def init_simulacion():
         minuto_cierre = getenv("ELECTION_CLOSE_MINUTE")
         try:
             nuevo_modelo = ProcesoElectoralModel(
-                num_votantes=data.get("num_voters", data.get("num_votantes", 15)),
+                num_votantes=data.get("num_voters", data.get("num_votantes", NUM_VOTANTES)),
                 num_verificadores=data.get("num_verificadores", 3),
                 num_mamparas=data.get("num_mamparas", 2),
                 num_casillas=data.get("num_casillas", 1),
