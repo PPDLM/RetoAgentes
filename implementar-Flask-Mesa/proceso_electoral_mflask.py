@@ -85,36 +85,13 @@ class Votante(mesa.Agent):
         else:
             self.voto = self.random.choice(self.model.candidatos) # Elige un candidato al azar de la lista de candidatos del modelo
 
-    def decidir_formarse(self, personas_en_fila: int) -> str: 
-        n = self.model.num_votantes # Número total de votantes en el modelo
+    # José: el votante percibe el largo de la fila y decide (logística con motivación, llegadas.py)
+    def decidir_formarse(self, personas_en_fila: int) -> str:
+        return llegadas.decidir_formarse(self.model, self, personas_en_fila)
 
-        # Determina la probabilidad de abandonar la fila según el porcentaje de personas en la fila
-        if personas_en_fila < round(n * 0.20): 
-            probabilidad = 0.10
-        elif personas_en_fila < round(n * 0.40):
-            probabilidad = 0.40
-        else:
-            probabilidad = 0.80
-
-        # aqui el agente decide si abandonar o formarse en la fila según la probabilidad calculada}
-        if self.random.random() < probabilidad:
-            return "Abandonar"  
-        else :
-            return "Formarse" 
-
-    # Desicion para ceder un lugar, segun la edad y que tan atras este
-    # Entre más joven seas y más atrás estés en la fila, es más probable que cedas.
-    # -> bool: Devuelve True si el votante decide ceder su lugar al recién llegado, False en caso contrario
-    def decidir_ceder(self, recien_llegado: "Votante", posicion: int, largo_fila: int) -> bool: 
-
-    
-        if self.edad >= self.model.edad_prioridad and recien_llegado.edad <= self.edad:
-            return False
-
-        factor_posicion = (posicion + 1) / largo_fila
-        factor_edad = (self.model.edad_max - self.edad) / (self.model.edad_max - self.model.edad_min) 
-        probabilidad = factor_edad * factor_posicion
-        return self.random.random() < probabilidad
+    # José: decide si le cede su lugar a un adulto mayor (empatía Beta que baja con la espera, llegadas.py)
+    def decidir_ceder(self, delante: int) -> bool:
+        return llegadas.decidir_ceder(self.model, self, delante)
 
     # --- Eventos discretos del ciclo de votación ---
     # en esta parte es donde quitamos lo de heapq y lo llevamos a la parte de mesa, 
@@ -128,7 +105,7 @@ class Votante(mesa.Agent):
         self.llegada = self.model.time
         fila = self.model.fila_verificacion
 
-        if llegadas.decidir_formarse(self.model, self, len(fila)) == "Abandonar":
+        if self.decidir_formarse(len(fila)) == "Abandonar":
             self.abandonar()
             return
 
@@ -146,7 +123,7 @@ class Votante(mesa.Agent):
             i = len(fila) - 1
             while i > 0:
                 persona = fila[i - 1]
-                cede = llegadas.decidir_ceder(self.model, persona, delante=i - 1)
+                cede = persona.decidir_ceder(delante=i - 1)
                 llegadas.evento(
                     self.model, "yield_decision",
                     mensaje=(f"Votante {persona.unique_id:02d} ({persona.edad} años) "

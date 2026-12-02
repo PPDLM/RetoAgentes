@@ -16,13 +16,21 @@ defecto demo).
 
 Ganchos en proceso_electoral_mflask.py (marcados con "# José"):
   __init__            llegadas.configurar(self)     (en lugar del randint(1, 4))
-  step()              llegadas.minuto(self)         (después de run_for(1))
-  Votante.llegar()    usa decidir_formarse / decidir_ceder de aquí
+  step()              llegadas.minuto(self)
+  Votante             decidir_formarse / decidir_ceder delegan aquí; llegar() y abandonar()
   evento_terremoto()  llegadas.cancelar_llegadas(self)
+
+Al juntar main con lo de Pepe, Tellez y Max (cuando entre su PR) hacen falta además:
+  _actualizar_cierre  no cerrar mientras llegadas_pendientes(self) > 0
+  solicitar_cierre()  llegadas.cancelar_llegadas(self)
+  _intentar_robo      contar llegadas_pendientes como jornada en curso
+  earthquake.py       quitar el schedule_event(v.llegar) de los que regresan (decidir_en_entrada
+                      ya los hace decidir); el sismo pausa las llegadas (_votacion_suspendida).
 """
 
 import math
 import os
+from random import Random
 
 from perfiles_llegadas import ESTADOS_CLIMA, PERFILES_LLEGADAS
 
@@ -51,6 +59,12 @@ def _clip(x, lo, hi):
     return max(lo, min(hi, x))
 
 
+def _votantes(model):
+    """Solo los votantes. Con lo de Pepe los funcionarios también son agentes y el modelo
+    trae model.votantes; mientras no esté, todos los agentes son votantes."""
+    return getattr(model, "votantes", model.agents)
+
+
 def _tomar(rng, lista, k):
     k = min(k, len(lista))
     idx = sorted(rng.sample(range(len(lista)), k), reverse=True)
@@ -68,7 +82,9 @@ def evento(model, tipo, votante=None, mensaje="", **campos):
 def configurar(model, perfil=None):
     """Va en __init__ después de crear a los votantes (en lugar del randint)."""
     cfg = PERFILES_LLEGADAS[perfil or os.environ.get("VOTING_PROFILE", "demo")]
-    r = model.random
+    # Flujo aleatorio propio (como random_electoral de Tellez): las llegadas y el clima no mueven
+    # los sorteos de la jornada, del robo ni del sismo, y las pruebas de los demás siguen igual.
+    r = model.random_llegadas = Random(f"llegadas:{model.random.getstate()!r}")
     model.cfg_llegadas = cfg
     model.duracion_jornada = cfg["T"]
     model.edad_prioridad = cfg["edad_prioridad"]
@@ -82,7 +98,7 @@ def configurar(model, perfil=None):
     T = model.duracion_jornada
     model.peso_tick = [w[min(9, (10 * t) // T)] for t in range(T)]
 
-    for v in model.agents:
+    for v in _votantes(model):        # solo votantes: los funcionarios (Pepe) también son agentes
         if r.random() < cfg["fraccion_prioritaria"]:      # 60+ (IEPC Jalisco 2024)
             v.edad = r.randint(model.edad_prioridad, model.edad_max)
         else:
@@ -112,13 +128,28 @@ def cancelar_llegadas(model):
     model.llegadas_cerradas = True
 
 
+def sacar_de_llegadas(model, *votantes):
+    """Para pruebas que mueven votantes a mano (antes: v.evento_pendiente.cancel()).
+    Quedan como antes de este módulo: vivos, en la entrada y sin llegar solos."""
+    for v in votantes:
+        if v in model.pendientes:
+            model.pendientes.remove(v)
+        if v in model.retrasados:
+            model.retrasados.remove(v)
+        v.llegada_manual = True
+        v.vivo = True
+        v.pos = list(model.mapa_celdas["entrada"])
+
+
 # ----------------------------------------------------------------- cada minuto
 def minuto(model):
-    """Va en step(), después de run_for(1)."""
+    """Va en step(). Mientras revisan el salón tras el sismo (Max) no sale nadie de su casa;
+    si la revisión reanuda, las llegadas siguen; si cierra, solicitar_cierre las cancela."""
     if not model.llegadas_cerradas:
         actualizar_clima(model)
-        llegada_autobus(model)
-        llegadas_del_minuto(model)
+        if not getattr(model, "_votacion_suspendida", False):
+            llegada_autobus(model)
+            llegadas_del_minuto(model)
     decidir_en_entrada(model)
     abandono_por_espera(model)
 
@@ -130,7 +161,7 @@ def actualizar_clima(model):
     if cfg["ciclo_vespertino"] and i == 0:           # más lluvia por la tarde
         fila[1] *= 0.5 if model.current_step < model.duracion_jornada / 2 else 1.5
         fila[0] = 1.0 - sum(fila[1:])
-    r, acum, nuevo = model.random.random(), 0.0, model.clima
+    r, acum, nuevo = model.random_llegadas.random(), 0.0, model.clima
     for estado, p in zip(ESTADOS_CLIMA, fila):
         acum += p
         if r < acum:
@@ -161,12 +192,12 @@ def llegada_autobus(model):
     if R < cfg["bus_min"]:
         return
     p_tick = 1 - (1 - min(cfg["bus_prob_jornada"], 0.999)) ** (1 / ((hi - lo) * model.duracion_jornada))
-    if model.random.random() >= p_tick:
+    if model.random_llegadas.random() >= p_tick:
         return
-    b = _clip(_binomial(model.random, cfg["bus_n"], cfg["bus_p"]),
+    b = _clip(_binomial(model.random_llegadas, cfg["bus_n"], cfg["bus_p"]),
               cfg["bus_min"], cfg["bus_max_tam"])
     b = min(b, R, max(1, model.num_votantes // 4))
-    grupo = _tomar(model.random, model.pendientes, b)
+    grupo = _tomar(model.random_llegadas, model.pendientes, b)
     model.autobuses += 1
     model.ultimo_autobus = model.current_step
     evento(model, "bus_arrived", mensaje=f"Llega un autobús con {b} votantes", count=b)
@@ -190,11 +221,11 @@ def llegadas_del_minuto(model):
             directos = round(R * m)
             suprimidos = R - directos
         else:
-            directos = min(_poisson(model.random, lam * m), R)
-            suprimidos = min(_poisson(model.random, lam * (1 - m)), R - directos)
-        nuevos += _tomar(model.random, model.pendientes, directos)
-        for v in _tomar(model.random, model.pendientes, suprimidos):
-            if model.random.random() < cfg["rebote"]:
+            directos = min(_poisson(model.random_llegadas, lam * m), R)
+            suprimidos = min(_poisson(model.random_llegadas, lam * (1 - m)), R - directos)
+        nuevos += _tomar(model.random_llegadas, model.pendientes, directos)
+        for v in _tomar(model.random_llegadas, model.pendientes, suprimidos):
+            if model.random_llegadas.random() < cfg["rebote"]:
                 model.retrasados.append(v)
             else:
                 model.no_vinieron.append(v)
@@ -202,7 +233,7 @@ def llegadas_del_minuto(model):
     gamma = cfg["drenaje"][model.clima]              # rebote al despejarse
     if tick == model.duracion_jornada - 1:
         gamma = 1.0 if model.clima in ("clear", "light_rain") else 0.0
-    vuelven = [v for v in model.retrasados if model.random.random() < gamma]
+    vuelven = [v for v in model.retrasados if model.random_llegadas.random() < gamma]
     for v in vuelven:
         model.retrasados.remove(v)
     nuevos += vuelven
@@ -214,8 +245,8 @@ def llegadas_del_minuto(model):
 def decidir_en_entrada(model):
     """Los que llegaron a la entrada (o tras arrival_timeout_steps) deciden."""
     entrada = list(model.mapa_celdas["entrada"])
-    for v in sorted(model.agents, key=lambda v: v.unique_id):
-        if not v.vivo or v.estado != "En camino":
+    for v in sorted(_votantes(model), key=lambda v: v.unique_id):
+        if not v.vivo or v.estado != "En camino" or getattr(v, "llegada_manual", False):
             continue
         v.pasos_en_transito += 1
         if (v.llego_a_destino and v.celda_destino == entrada) \
@@ -232,7 +263,7 @@ def prob_balk(model, v, L):
 
 
 def decidir_formarse(model, v, L):
-    return "Abandonar" if model.random.random() < prob_balk(model, v, L) else "Formarse"
+    return "Abandonar" if model.random_llegadas.random() < prob_balk(model, v, L) else "Formarse"
 
 
 def decidir_ceder(model, quien, delante):
@@ -240,7 +271,7 @@ def decidir_ceder(model, quien, delante):
     espera = model.current_step - quien.hora_fila if quien.hora_fila is not None else 0
     p = (quien.empatia - cfg["ceder_pena_espera"] * espera
          - cfg["ceder_pena_frente"] * max(0, delante - 10))
-    return model.random.random() < _clip(p, *cfg["ceder_clip"])
+    return model.random_llegadas.random() < _clip(p, *cfg["ceder_clip"])
 
 
 def abandono_por_espera(model):
