@@ -14,10 +14,17 @@ class ConfigCasillaTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, BALLOT_THEFT_MODE="off"))
 
     def test_respaldo_sin_datos(self):
-        self.assertIsNone(config_casilla.votos_totales())
-        self.assertIsNone(config_casilla.participacion())
-        self.assertEqual(config_casilla.NUM_VOTANTES, config_casilla.NUM_VOTANTES_RESPALDO)
-        self.assertEqual(ProcesoElectoralModel(num_votantes=1, rng=1).candidatos, config_casilla.CANDIDATOS_RESPALDO)
+        sin_datos = {"votos_por_partido": None, "lista_nominal": None}
+        self.assertIsNone(config_casilla.votos_totales(sin_datos))
+        self.assertIsNone(config_casilla.participacion(sin_datos))
+
+    def test_casilla_0024_b1(self):
+        self.assertEqual(config_casilla.votos_totales(), 425)
+        self.assertEqual(config_casilla.NUM_VOTANTES, 425)
+        self.assertEqual(config_casilla.participacion(), 71.31)
+        modelo = ProcesoElectoralModel(num_votantes=1, rng=1)
+        self.assertEqual(modelo.candidatos, ["Candidato A", "Candidato B", "Candidato C"])
+        self.assertEqual([config_casilla.DATOS_INE["votos_por_partido"][c] for c in modelo.candidatos], [113, 105, 202])
 
     def test_datos_de_ejemplo_y_partidos_reales(self):
         # Números inventados solo para probar las fórmulas

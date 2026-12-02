@@ -1,21 +1,16 @@
-"""Parámetros de la casilla simulada, todos en un solo lugar.
+"""Casilla 0024 B1, distrito federal 01 de Jalisco, Presidencia 2024.
 
-PENDIENTE: llenar DATOS_INE con el resultado oficial de la casilla (cómputo del INE / acta de escrutinio).
-Mientras estén en None el modelo usa los valores de respaldo de abajo.
-
-Ojo: las personalidades (personalidades.py) están calibradas con los totales estatales de Jalisco,
-no con una casilla. Si se llenan los votos por partido, hay que volver a correr
-    python calibrar_personalidades.py <votos 1> <votos 2> <votos 3> <nulos> --no-registrados <n>
-en el MISMO orden que "votos_por_partido" y copiar los pesos a PERSONALITY_WEIGHTS.
+Los conteos por candidatura se publican con los identificadores de Unity.
+El desglose del INE y el comando de calibración están en calibracion_electoral.md.
 """
 
 DATOS_INE = {
-    "seccion": None,                    # ej. 1234
-    "casilla": None,                    # ej. "B1" (básica), "C1" (contigua)
-    "lista_nominal": None,              # Ciudadanos registrados en la lista nominal de esa casilla
-    "votos_por_partido": None,          # ej. {"Partido 1": 120, "Partido 2": 80, "Partido 3": 150}; exactamente 3
-    "votos_nulos": None,
-    "candidatos_no_registrados": None,  # Votos por candidaturas no registradas (no son personas fuera de la lista)
+    "seccion": 24,
+    "casilla": "B1",
+    "lista_nominal": 596,
+    "votos_por_partido": {"Candidato A": 113, "Candidato B": 105, "Candidato C": 202},
+    "votos_nulos": 5,
+    "candidatos_no_registrados": 0,
 }
 
 # Valores de respaldo mientras no haya datos de la casilla

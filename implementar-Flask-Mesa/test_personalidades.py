@@ -6,6 +6,7 @@ from random import Random
 from unittest.mock import patch
 
 import app as servidor
+import config_casilla
 import personalidades
 from calibrar_personalidades import calibrar
 from proceso_electoral_mflask import ProcesoElectoralModel
@@ -29,8 +30,6 @@ class PersonalidadesTest(unittest.TestCase):
         resultado = calibrar(votos_jalisco, 91785, 3098)
         self.assertTrue(resultado["exacta"])
         self.assertAlmostEqual(resultado["probabilidad_nulo"], 91785 / 3798256)
-        for esperado, calculado in zip(personalidades.PERSONALITY_WEIGHTS, resultado["pesos"], strict=True):
-            self.assertAlmostEqual(esperado, calculado, places=8)
         imposible = calibrar(votos_jalisco, 91785, 3098, 0.05)
         self.assertFalse(imposible["exacta"])
         self.assertGreater(imposible["norma_residual"], 0)
@@ -38,6 +37,16 @@ class PersonalidadesTest(unittest.TestCase):
         self.assertFalse(calibrar([1, 0, 0], 0, minimo=0)["exacta"])
         with self.assertRaises(ValueError):
             calibrar([-1, 2, 3], 0)
+
+    def test_calibracion_activa(self):
+        datos = config_casilla.DATOS_INE
+        votos = [datos["votos_por_partido"][c] for c in config_casilla.CANDIDATOS]
+        resultado = calibrar(votos, datos["votos_nulos"], datos["candidatos_no_registrados"])
+        self.assertTrue(resultado["exacta"])
+        self.assertAlmostEqual(personalidades.NULL_VOTE_PROBABILITY, resultado["probabilidad_nulo"])
+        self.assertGreaterEqual(min(personalidades.PERSONALITY_WEIGHTS), 0.01)
+        for esperado, calculado in zip(personalidades.PERSONALITY_WEIGHTS, resultado["pesos"], strict=True):
+            self.assertAlmostEqual(esperado, calculado, places=12)
 
     def test_sorteos_ponderados_nulos_y_candidatos_reales(self):
         rng = Random(14)

@@ -115,7 +115,8 @@ class RoboBoletasTest(unittest.TestCase):
             self.assertEqual(cliente.get("/health").status_code, 200)
             trazas = []
             for _ in range(2):
-                inicial = cliente.post("/init", json={"rng": 201})
+                # Esta traza reproduce una jornada de 15 votantes con robo en el minuto 24.
+                inicial = cliente.post("/init", json={"rng": 201, "num_voters": 15})
                 self.assertEqual(inicial.status_code, 200)
                 self.assertEqual(inicial.json["step"], 0)
                 self.assertEqual(servidor.modelo_actual.votos_robados, 0)
