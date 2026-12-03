@@ -86,7 +86,7 @@ class FuncionarioTest(unittest.TestCase):
             modelo.step()
             modelo.step()
             self.assertEqual((f.estado, f.rechazados), ("Rechazando", 1))
-            self.assertEqual((v.estado, v.celda_destino), ("Abandonó", modelo.mapa_celdas["salida"]))
+            self.assertEqual((v.estado, v.celda_destino), ("Abandonó", modelo.mapa_celdas["entrada"]))
             self.assertEqual(list(modelo.fila_verificacion), [siguiente])
             modelo.step()
         self.assertEqual((f.estado, f.votante_actual), ("Llamando", siguiente))
@@ -118,6 +118,59 @@ class FuncionarioTest(unittest.TestCase):
             {"event": "abandoned", "agent_id": str(v.unique_id), "reason": "not_on_list"},
         )
         self.assertIsInstance(evento["t"], (int, float))
+
+    def agente_sync(self, modelo, v):
+        respuesta = modelo.generar_respuesta_sync(unity=True)
+        return next((a for a in respuesta["agents"] if a["id"] == str(v.unique_id)), None), respuesta
+
+    def assertRegresaALaEntrada(self, modelo, v, reporte):
+        entrada = modelo.mapa_celdas["entrada"]
+        # Mismo paso del abandono: Unity lo ve caminando a la entrada, todavía vivo
+        agente, respuesta = self.agente_sync(modelo, v)
+        self.assertEqual((agente["state"], agente["command"]), ("abandoned", "move"))
+        self.assertEqual([agente["target_x"], agente["target_y"]], entrada)
+        self.assertNotIn(str(v.unique_id), respuesta["removed"])
+        self.assertTrue(v.vivo)
+        # Unity reporta que llegó a la entrada: sale en removed y deja de estar en agents
+        modelo.leer_reportes({"agents": [{"id": str(v.unique_id), **reporte}]})
+        agente, respuesta = self.agente_sync(modelo, v)
+        self.assertIsNone(agente)
+        self.assertIn(str(v.unique_id), respuesta["removed"])
+        self.assertFalse(v.vivo)
+
+    def test_abandono_al_llegar_regresa_a_la_entrada(self):
+        modelo, (v, *_) = self.crear()
+        # Nace en la entrada: aun así no debe darse por llegado en el mismo paso
+        self.assertEqual(v.pos, modelo.mapa_celdas["entrada"])
+        with patch.object(v, "decidir_formarse", return_value="Abandonar"):
+            v.llegar()
+        modelo._actualizar_navegacion_filas()
+        self.assertRegresaALaEntrada(modelo, v, {"arrived": True})
+
+    def test_rechazo_regresa_a_la_entrada(self):
+        modelo, (v, *_) = self.crear()
+        v.en_lista_nominal = False
+        self.formar(modelo, v)
+        with patch.object(modelo, "_elegir_recurso_menos_congestionado", return_value=0), \
+                patch.object(modelo.random, "randint", return_value=1):
+            modelo.asignar_verificadores()
+            # Unity confirma la mesa sin mandar pos: pos se queda en la entrada
+            modelo.leer_reportes({"agents": [{"id": str(v.unique_id), "arrived": True}]})
+            while v.estado != "Abandonó":
+                modelo.step()
+        self.assertRegresaALaEntrada(modelo, v, {"status": "arrived", "pos": modelo.mapa_celdas["entrada"]})
+
+    def test_abandono_sin_confirmacion_sale_por_timeout(self):
+        modelo, (v, *_) = self.crear()
+        with patch.object(v, "decidir_formarse", return_value="Abandonar"):
+            v.llegar()
+        for _ in range(modelo.arrival_timeout_steps - 1):
+            modelo._actualizar_navegacion_filas()
+            self.assertTrue(v.vivo)
+        modelo.removed_ids.clear()
+        modelo._actualizar_navegacion_filas()
+        self.assertFalse(v.vivo)
+        self.assertEqual(modelo.removed_ids, [str(v.unique_id)])
 
     def test_abandono_en_la_fila_no_lleva_reason(self):
         modelo, (v, *_) = self.crear()

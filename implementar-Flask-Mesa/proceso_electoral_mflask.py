@@ -119,7 +119,9 @@ class Votante(mesa.Agent):
         destino = list(celda)
         if destino != self.celda_destino:
             self.pasos_en_transito = 0
-        if self.pos == destino:
+        # Quien se va (p. ej. abandona y regresa a la entrada donde nació) espera la
+        # confirmación de Unity aunque pos == destino, para que Unity lo vea con "move"
+        if self.pos == destino and self.estado not in ESTADOS_DE_SALIDA:
             self.celda_destino = destino
             self.orden = "hold"
             self.llego_a_destino = True
@@ -185,7 +187,7 @@ class Votante(mesa.Agent):
         if self.decidir_formarse(personas_en_fila) == "Abandonar":
             self.estado = "Abandonó"
             self.salida = self.model.time
-            self.mover_a(self.model.mapa_celdas["salida"])
+            self.mover_a(self.model.mapa_celdas["entrada"])
             self.model.registrar_evento(
                 tipo="abandoned",
                 votante=self,
@@ -300,7 +302,7 @@ class Votante(mesa.Agent):
 
         self.estado = "Abandonó"
         self.salida = self.model.time
-        self.mover_a(self.model.mapa_celdas["salida"])
+        self.mover_a(self.model.mapa_celdas["entrada"])
         self.model.registrar_evento(
             tipo="abandoned",
             votante=self,
