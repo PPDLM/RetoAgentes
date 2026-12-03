@@ -31,6 +31,7 @@ DURACION_RECHAZO = 1  # Minutos que la mesa queda ocupada explicándole al votan
 
 ESTADOS_UNITY = {
     "En camino": "en_route",
+    "Yendo a fila": "en_route",
     "Esperando verificación": "waiting_verification",
     "Yendo a verificación": "en_route",
     "Verificando": "verifying",
@@ -177,11 +178,20 @@ class Votante(mesa.Agent):
     # ya que mesa tiene su propio scheduler y no necesitamos manejarlo manualmente
 
     # EVENTO 1: LLEGADA A LA CASILLA
-    # Evento de llegada del votante a la casilla, decide si formarse o abandonar, 
-    # y si se forma, se coloca en la fila de verificación
+    # El votante entra al salón y camina al final de la fila de verificación (Unity lo ve en_route).
+    # Decide si formarse o abandonar hasta que llega ahí y ve la fila (decidir_en_la_fila).
     def llegar(self) -> None: # -> None: indica que la función no devuelve ningún valor
         self.evento_pendiente = None 
         self.llegada = self.model.time
+        puntos_fila = self.model.mapa_celdas["fila_verificacion"]
+        self.estado = "Yendo a fila"
+        self.mover_a(puntos_fila[min(len(self.model.fila_verificacion), len(puntos_fila) - 1)])
+        if self.llego_a_destino:
+            self.iniciar_atencion_en_recurso()
+
+    # Ya en el final de la fila: decide si formarse o abandonar,
+    # y si se forma, se coloca en la fila de verificación
+    def decidir_en_la_fila(self) -> None:
         personas_en_fila = len(self.model.fila_verificacion)
 
         if self.decidir_formarse(personas_en_fila) == "Abandonar":
@@ -236,7 +246,11 @@ class Votante(mesa.Agent):
     def iniciar_atencion_en_recurso(self) -> None:
             self.pasos_en_transito = 0
             """Se dispara cuando Unity confirma que el votante llegó físicamente al módulo asignado."""
-            if self.estado == "Yendo a verificación":
+            if self.estado == "Yendo a fila":
+                self.detener()
+                self.decidir_en_la_fila()
+
+            elif self.estado == "Yendo a verificación":
                 self.estado = "Verificando"
                 self.detener()
                 # Comunicación votante -> funcionario: "ya llegué a tu mesa"

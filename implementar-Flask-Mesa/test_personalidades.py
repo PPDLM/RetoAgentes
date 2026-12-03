@@ -78,7 +78,7 @@ class PersonalidadesTest(unittest.TestCase):
         votante.finalizar_casilla()
         self.assertEqual(modelo.obtener_tally()["deposited"], 0)
         with patch.object(abandono, "decidir_formarse", return_value="Abandonar"):
-            abandono.llegar()
+            abandono.decidir_en_la_fila()
         self.assertEqual(abandono.estado, "Abandonó")
         self.assertIsNone(abandono.voto)
         for v in (votante, evacuacion):
