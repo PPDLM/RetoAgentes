@@ -557,7 +557,7 @@ class ProcesoElectoralModel(mesa.Model):
             minuto_robo = self.random.randint(1, tiempo_terremoto - 1)
             self.schedule_recurring(
                 self._intentar_robo_boletas,
-                Schedule(interval=1, start=minuto_robo, end=tiempo_terremoto - 1),
+                Schedule(interval=1, start=minuto_robo),  # también después del sismo: en Unity la primera boleta llega tarde
                 priority=Priority.LOW,
             )
 
