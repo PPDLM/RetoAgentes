@@ -7,7 +7,7 @@ contexto, 4 hipótesis de simulación, 5 parámetro pedagógico (solo demo).
 
 Se elige con la variable de entorno VOTING_PROFILE (realistic | stress | demo).
 Por defecto es "demo", porque Unity corre 1.5 s por minuto: 600 ticks serían
-15 min reales y 120 ticks son 3 min.
+15 min reales y 60 ticks son 1.5 min (más el tiempo de vaciar la fila).
 
 N no sale de aquí: es el num_voters que manda Unity en /init (por defecto 425, los
 emitidos de la casilla 0024 B1; ver config_casilla.py y calibracion_electoral.md).
@@ -91,7 +91,7 @@ PERFILES_LLEGADAS = {
     # Solo para mostrar lluvia, rebote, autobús, cesiones y abandonos en pocos
     # minutos. No presentar estos números como estadísticas reales.
     "demo": {
-        "N_experimentos": 120, "T": 120,
+        "N_experimentos": 120, "T": 60,                  # ~1.5 min en Unity (1.5 s por minuto)
         "pesos_horarios": [0.85, 1.40, 1.40, 1.15, 1.15,
                            0.70, 0.70, 1.05, 1.05, 0.75],
         "matriz_clima": [
