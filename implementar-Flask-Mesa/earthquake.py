@@ -168,6 +168,7 @@ def inspeccion(model, seguro=None):
         if str(v.unique_id) in model.removed_ids:   # si no, Unity lo vuelve a quitar
             model.removed_ids.remove(str(v.unique_id))
         v.mover_a(model.mapa_celdas["entrada"])
-        v.evento_pendiente = model.schedule_event(v.llegar, after=model.random.randint(1, 3))
+        # Sin llegada programada: llegadas.decidir_en_entrada (José) lo hace decidir al llegar a la entrada
+        # o tras arrival_timeout_steps; si además se programara llegar(), se formaría dos veces.
     model.evacuados = [v for v in model.evacuados if v.estado == "Evacuado"]
     model.asignar_verificadores()

@@ -9,6 +9,7 @@ import app as servidor
 import config_casilla
 import personalidades
 from calibrar_personalidades import calibrar
+import llegadas
 from proceso_electoral_mflask import ProcesoElectoralModel
 
 
@@ -66,6 +67,7 @@ class PersonalidadesTest(unittest.TestCase):
     def test_decision_persistente_y_deposito_unico(self):
         modelo = ProcesoElectoralModel(num_votantes=3, rng=23)
         votante, abandono, evacuacion = list(modelo.votantes)
+        llegadas.sacar_de_llegadas(modelo, votante, abandono, evacuacion)  # se mueven a mano
         perfil = votante.personalidad
         estado_azar_jornada = modelo.random.getstate()
         votante.elegir_candidato()

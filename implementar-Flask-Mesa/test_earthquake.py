@@ -98,7 +98,8 @@ class InspeccionTest(Base):
         for v in regresan:
             self.assertTrue(v.vivo)
             self.assertEqual([10, 1], v.celda_destino)
-            self.assertIsNotNone(v.evento_pendiente, "su llegada está agendada")
+            # Sin llegada agendada: llegadas.decidir_en_entrada (José) lo hace decidir en la entrada
+            self.assertIsNone(v.evento_pendiente)
 
     def test_closed_uses_the_unsafe_close(self):
         m, _ = self.modelo_al_temblar()

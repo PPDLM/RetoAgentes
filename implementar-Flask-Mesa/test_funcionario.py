@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import app as servidor
+import llegadas
 import proceso_electoral_mflask as electoral
 from proceso_electoral_mflask import Funcionario, ProcesoElectoralModel, Votante
 
@@ -17,10 +18,9 @@ class FuncionarioTest(unittest.TestCase):
     def crear(self, n=4, **opciones):
         modelo = ProcesoElectoralModel(num_votantes=n, rng=11, con_terremoto=False, **opciones)
         votantes = list(modelo.votantes)
-        # Quitamos las llegadas automáticas para armar la fila a mano
+        # Quitamos las llegadas automáticas para armar la fila a mano (llegadas.py de José)
+        llegadas.sacar_de_llegadas(modelo, *votantes)
         for v in votantes:
-            v.evento_pendiente.cancel()
-            v.evento_pendiente = None
             v.edad, v.prioridad, v.en_lista_nominal = 30, False, True
         return modelo, votantes
 

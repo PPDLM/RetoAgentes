@@ -10,6 +10,7 @@ from mesa.time import Priority, Schedule
 from personalidades import asignar_personalidad, seleccionar_voto, validar_configuracion
 from acta_electoral import ActaElectoral
 import earthquake  # terremoto, evacuación e inspección (Max)
+import llegadas  # José: llegadas, clima, autobús, formarse, ceder y long_wait
 from config_casilla import CANDIDATOS, PROBABILIDAD_NO_EN_LISTA
 
 BALLOT_THEFT_PROBABILITIES = {"off": 0.0, "realistic": 0.0005, "high_risk": 0.05, "demo": 0.80}
@@ -141,36 +142,13 @@ class Votante(mesa.Agent):
         if self.voto is None:
             self.voto = seleccionar_voto(self.model.random_electoral, self.personalidad, self.model.candidatos)
 
-    def decidir_formarse(self, personas_en_fila: int) -> str: 
-        n = self.model.num_votantes # Número total de votantes en el modelo
+    # José: el votante percibe el largo de la fila y decide (logística con motivación, llegadas.py)
+    def decidir_formarse(self, personas_en_fila: int) -> str:
+        return llegadas.decidir_formarse(self.model, self, personas_en_fila)
 
-        # Determina la probabilidad de abandonar la fila según el porcentaje de personas en la fila
-        if personas_en_fila < round(n * 0.20): 
-            probabilidad = 0.10
-        elif personas_en_fila < round(n * 0.40):
-            probabilidad = 0.40
-        else:
-            probabilidad = 0.80
-
-        # aqui el agente decide si abandonar o formarse en la fila según la probabilidad calculada}
-        if self.random.random() < probabilidad:
-            return "Abandonar"  
-        else :
-            return "Formarse" 
-
-    # Desicion para ceder un lugar, segun la edad y que tan atras este
-    # Entre más joven seas y más atrás estés en la fila, es más probable que cedas.
-    # -> bool: Devuelve True si el votante decide ceder su lugar al recién llegado, False en caso contrario
-    def decidir_ceder(self, recien_llegado: "Votante", posicion: int, largo_fila: int) -> bool: 
-
-    
-        if self.edad >= self.model.edad_prioridad and recien_llegado.edad <= self.edad:
-            return False
-
-        factor_posicion = (posicion + 1) / largo_fila
-        factor_edad = (self.model.edad_max - self.edad) / (self.model.edad_max - self.model.edad_min) 
-        probabilidad = factor_edad * factor_posicion
-        return self.random.random() < probabilidad
+    # José: decide si le cede su lugar a un adulto mayor (empatía Beta que baja con la espera, llegadas.py)
+    def decidir_ceder(self, delante: int) -> bool:
+        return llegadas.decidir_ceder(self.model, self, delante)
 
     # --- Eventos discretos del ciclo de votación ---
     # en esta parte es donde quitamos lo de heapq y lo llevamos a la parte de mesa, 
@@ -179,59 +157,54 @@ class Votante(mesa.Agent):
     # EVENTO 1: LLEGADA A LA CASILLA
     # Evento de llegada del votante a la casilla, decide si formarse o abandonar, 
     # y si se forma, se coloca en la fila de verificación
-    def llegar(self) -> None: # -> None: indica que la función no devuelve ningún valor
-        self.evento_pendiente = None 
+    def llegar(self) -> None:  # José: se llama cuando llega a la entrada
+        self.evento_pendiente = None
         self.llegada = self.model.time
-        personas_en_fila = len(self.model.fila_verificacion)
+        fila = self.model.fila_verificacion
 
-        if self.decidir_formarse(personas_en_fila) == "Abandonar":
-            self.estado = "Abandonó"
-            self.salida = self.model.time
-            self.mover_a(self.model.mapa_celdas["entrada"])
-            self.model.registrar_evento(
-                tipo="abandoned",
-                votante=self,
-                mensaje=f"Votante {self.unique_id:02d} decide abandonar la casilla",
-            )
+        if self.decidir_formarse(len(fila)) == "Abandonar":
+            self.abandonar()
             return
 
         self.estado = "Esperando verificación"
+        self.hora_fila = self.model.current_step
         self.model.registrar_evento(
             tipo="joined_queue",
             votante=self,
             mensaje=f"Votante {self.unique_id:02d} ({self.edad} años) decide formarse",
         )
+        fila.append(self)
 
-        # Cortesía hacia adultos mayores en la fila de verificación
-        if self.edad >= self.model.edad_prioridad and personas_en_fila > 0:
-            pos = personas_en_fila
-            for i in range(personas_en_fila - 1, -1, -1): # Itera desde el final de la fila hacia el inicio, es desde personas_en_fila -1 de -1 en -1 
-                persona = self.model.fila_verificacion[i] # Obtiene la persona en la posición i
-
-                # Si la persona decide ceder su lugar, actualiza la posición y registra el evento
-                if persona.decidir_ceder(self, i, personas_en_fila):
-                    pos = i
-                    tipo="yield_decision"
-                    print(
-                        f"        Votante {persona.unique_id:02d} ({persona.edad} años) "
-                        f"cede su lugar a Votante {self.unique_id:02d} ({self.edad} años)"
-                    )
-
-                # Si la persona no cede su lugar, se detiene la iteración y registra el evento
-                else:
-                    print(
-                        f"        Votante {persona.unique_id:02d} ({persona.edad} años) "
-                        f"no cede su lugar a Votante {self.unique_id:02d} ({self.edad} años)"
-                    )
+        # Cortesía hacia adultos mayores: de atrás hacia adelante, hasta el primer "no"
+        if self.prioridad:
+            i = len(fila) - 1
+            while i > 0:
+                persona = fila[i - 1]
+                cede = persona.decidir_ceder(delante=i - 1)
+                llegadas.evento(
+                    self.model, "yield_decision",
+                    mensaje=(f"Votante {persona.unique_id:02d} ({persona.edad} años) "
+                             f"{'le cede' if cede else 'no le cede'} su lugar a "
+                             f"votante {self.unique_id:02d} ({self.edad} años)"),
+                    by=str(persona.unique_id), to=str(self.unique_id), accepted=cede,
+                )
+                if not cede:
                     break
+                fila[i - 1], fila[i] = fila[i], fila[i - 1]
+                i -= 1
 
-        # Si se encontró una posición para ceder, inserta al votante en esa posición; de lo contrario, lo agrega al final de la fila
-            self.model.fila_verificacion.insert(pos, self)
-        else:
-            self.model.fila_verificacion.append(self)
+        self.model.asignar_verificadores()
 
-        self.model.asignar_verificadores() # Asigna verificadores a los votantes en la fila, para que puedan pasar a la etapa de verificación
-        
+    def abandonar(self, razon: str | None = None) -> None:  # José
+        self.estado = "Abandonó"
+        self.salida = self.model.time
+        self.mover_a(self.model.mapa_celdas["entrada"])  # contrato: sale por D_IN
+        texto = " por esperar demasiado" if razon == "long_wait" else ""
+        campos = {"reason": razon} if razon else {}
+        llegadas.evento(self.model, "abandoned", votante=self,
+                        mensaje=f"Votante {self.unique_id:02d} decide abandonar la casilla{texto}",
+                        **campos)
+
     #Es el método que arranca el temporizador (schedule_event) únicamente cuando Unity confirma que el avatar ya llegó físicamente al módulo (arrived: true).
     def iniciar_atencion_en_recurso(self) -> None:
             self.pasos_en_transito = 0
@@ -392,7 +365,7 @@ class Funcionario(mesa.Agent):
     # R2: Decide cuánto tarda la revisión según lo que percibe.
     # Si la fila es larga agiliza (-1 min); si el votante es adulto mayor le ayuda (+1 min).
     def decidir_duracion(self, votante: "Votante", largo_fila: int) -> int:
-        duracion = self.random.randint(2, 7)
+        duracion = self.random.randint(*self.model.tiempos_servicio["verificacion"])  # perfil (José); base 2–7
         if largo_fila >= UMBRAL_FILA_LARGA:
             duracion -= 1
         if votante.prioridad:
@@ -569,14 +542,7 @@ class ProcesoElectoralModel(mesa.Model):
         Votante.create_agents(model=self, n=self.num_votantes)
         # Un Funcionario por mesa de verificación; se crean después para que los votantes conserven los ids 1..N
         self.funcionarios: list[Funcionario] = [Funcionario(self, i) for i in range(num_verificadores)]
-        tiempo_llegada = 0
-        for votante in self.votantes:
-            tiempo_llegada += self.random.randint(1, 4)
-            votante.evento_pendiente = self.schedule_event(
-                votante.llegar,
-                at=tiempo_llegada,
-                priority=Priority.DEFAULT,
-            )
+        llegadas.configurar(self)  # José: llegadas NHPP, clima y autobús (antes randint(1, 4)); solo votantes
 
         # Programar evento externo (terremoto): earthquake.py (Max) decide el minuto y si hay sismo.
         # Regresa el minuto aunque no haya sismo, porque el robo de boletas lo usa como límite.
@@ -711,6 +677,7 @@ class ProcesoElectoralModel(mesa.Model):
     def step(self) -> None:
         """Actualiza el estado periódico durante el minuto que avanza Mesa."""
         self.current_step += 1
+        llegadas.minuto(self)  # José: clima, autobús, llegadas, formarse y long_wait
         self._actualizar_navegacion_filas()
         self.datacollector.collect(self)
         self._actualizar_cierre()
@@ -727,6 +694,7 @@ class ProcesoElectoralModel(mesa.Model):
             return
         # Cerramos la entrada y dejamos que terminen los que ya están formados
         self.motivo_cierre = motivo
+        llegadas.cancelar_llegadas(self)  # José: los que no han salido de su casa ya no llegan
         for votante in self.votantes:
             if votante.estado == "En camino" and votante.vivo:
                 if votante.evento_pendiente is not None:
@@ -746,7 +714,9 @@ class ProcesoElectoralModel(mesa.Model):
             return
         # Mientras revisan el salón después del sismo no se cierra solo: lo decide la revisión (earthquake.py)
         if self.motivo_cierre is None and not self._votacion_suspendida:
-            sin_llegadas = not any(v.vivo and v.estado == "En camino" for v in self.votantes)
+            # José: también cuenta a los que todavía no salen de su casa o los detuvo la lluvia
+            sin_llegadas = (llegadas.llegadas_pendientes(self) == 0
+                            and not any(v.vivo and v.estado == "En camino" for v in self.votantes))
             if sin_llegadas or (self.minuto_cierre is not None and self.time >= self.minuto_cierre):
                 self.solicitar_cierre("end_of_day")
         # Cuando sale la última persona contamos las boletas que quedaron en las urnas
@@ -788,7 +758,9 @@ class ProcesoElectoralModel(mesa.Model):
     def _intentar_robo_boletas(self) -> None:
         if self.votos_robados or not self.puerta_abierta or self._votacion_suspendida:
             return
-        if not any(v.vivo and v.estado not in ("Finalizado", "Abandonó", "Evacuado") for v in self.votantes):
+        # José: los que todavía no salen de su casa también cuentan como jornada en curso
+        if (llegadas.llegadas_pendientes(self) == 0
+                and not any(v.vivo and v.estado not in ("Finalizado", "Abandonó", "Evacuado") for v in self.votantes)):
             return
 
         urnas = [urna for urna in self.casillas if urna.depositados >= MIN_BALLOTS_IN_URN]
@@ -871,7 +843,7 @@ class ProcesoElectoralModel(mesa.Model):
             votante = self.fila_mampara.popleft()
             self.mamparas[idx] = False
             votante.recurso_asignado = idx
-            votante.duracion_pendiente = self.random.randint(3, 9)
+            votante.duracion_pendiente = self.random.randint(*self.tiempos_servicio["mampara"])  # perfil (José); base 3–9
             votante.estado = "Yendo a mampara"
             votante.mover_a(self.mapa_celdas["mamparas"][idx])
 
@@ -888,7 +860,7 @@ class ProcesoElectoralModel(mesa.Model):
             votante = self.fila_casilla.popleft()
             self.casillas[idx].disponible = False
             votante.recurso_asignado = idx
-            votante.duracion_pendiente = self.random.randint(1, 3)
+            votante.duracion_pendiente = self.random.randint(*self.tiempos_servicio["urna"])  # perfil (José); base 1–3
             votante.estado = "Yendo a casilla"
             votante.mover_a(self.mapa_celdas["casillas"][idx])
 
@@ -986,7 +958,9 @@ class ProcesoElectoralModel(mesa.Model):
         """Genera el payload exacto que devuelve POST /sync a Unity."""
         agentes_vivos = []
         for v in self.votantes:
-            if not v.vivo or (unity and v.estado == "En camino"):
+            # Los "En camino" sí se mandan: Unity los ve caminar de la puerta (D_IN) a la entrada.
+            # Los que no han salido de su casa tienen vivo=False (llegadas.py) y no se mandan.
+            if not v.vivo:
                 continue
             agentes_vivos.append({
                 "id": str(v.unique_id),
