@@ -23,8 +23,8 @@ ESTADOS_DE_SALIDA = ("Finalizado", "Abandonó", "Evacuado")
 # --- Funcionario de verificación (lista nominal) ---
 # PROBABILIDAD_NO_EN_LISTA viene de config_casilla.py (supuesto documentado ahí)
 # Valor del campo "reason" del evento "abandoned" cuando el funcionario rechaza al votante.
-# PENDIENTE: confirmar con Unity (Raymundo) qué valores acepta.
-MOTIVO_RECHAZO_LISTA = "not_in_voter_list"
+# El contrato v1.1 acepta "long_wait" | "not_on_list".
+MOTIVO_RECHAZO_LISTA = "not_on_list"
 UMBRAL_FILA_LARGA = 5  # Desde cuántas personas en fila el funcionario agiliza la revisión
 POSICIONES_ATENCION_PREFERENTE = 3  # Hasta qué lugar de la fila busca adultos mayores para llamarlos primero
 DURACION_RECHAZO = 1  # Minutos que la mesa queda ocupada explicándole al votante por qué no puede votar

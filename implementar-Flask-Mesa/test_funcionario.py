@@ -93,11 +93,31 @@ class FuncionarioTest(unittest.TestCase):
         abandono = self.eventos(modelo, "abandoned")
         self.assertEqual(len(abandono), 1)
         self.assertEqual(abandono[0]["agent_id"], str(v.unique_id))
-        self.assertEqual(abandono[0]["reason"], electoral.MOTIVO_RECHAZO_LISTA)
+        self.assertEqual(abandono[0]["reason"], "not_on_list")
         self.assertEqual(abandono[0]["station_id"], "V1")
+        # Forma del evento según el contrato: {"event", "agent_id", "reason", "t"}
+        self.assertEqual(abandono[0]["event"], "abandoned")
+        self.assertIsInstance(abandono[0]["t"], (int, float))
         self.assertFalse(self.eventos(modelo, "FinVerificacion"))
         self.assertEqual(modelo.obtener_estadisticas()["outcomes"]["abandoned"], 1)
         self.assertIsNone(v.voto)
+
+    def test_reason_del_rechazo_es_not_on_list(self):
+        modelo, (v, *_) = self.crear()
+        v.en_lista_nominal = False
+        self.formar(modelo, v)
+        with patch.object(modelo, "_elegir_recurso_menos_congestionado", return_value=0), \
+                patch.object(modelo.random, "randint", return_value=1):
+            modelo.asignar_verificadores()
+            self.llegar(modelo, v)
+            modelo.step()
+            modelo.step()
+        (evento,) = self.eventos(modelo, "abandoned")
+        self.assertEqual(
+            {k: evento[k] for k in ("event", "agent_id", "reason")},
+            {"event": "abandoned", "agent_id": str(v.unique_id), "reason": "not_on_list"},
+        )
+        self.assertIsInstance(evento["t"], (int, float))
 
     def test_abandono_en_la_fila_no_lleva_reason(self):
         modelo, (v, *_) = self.crear()
@@ -203,7 +223,7 @@ class FuncionarioTest(unittest.TestCase):
         self.assertTrue(respuesta["done"])
         self.assertTrue(vistos <= ids_votantes)
         self.assertTrue(rechazos)
-        self.assertTrue(all(e["reason"] == electoral.MOTIVO_RECHAZO_LISTA for e in rechazos))
+        self.assertTrue(all(e["reason"] == "not_on_list" for e in rechazos))
         self.assertTrue(all(e["station_id"] in ("V1", "V2", "V3") for e in rechazos))
         rechazados = sum(f.rechazados for f in modelo.funcionarios)
         self.assertEqual(rechazados, len(rechazos))
