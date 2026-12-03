@@ -115,23 +115,17 @@ class RoboBoletasTest(unittest.TestCase):
             self.assertEqual(cliente.get("/health").status_code, 200)
             trazas = []
             for _ in range(2):
-                # Esta traza reproduce una jornada de 15 votantes con robo en el minuto 19.
+                # Esta traza reproduce una jornada de 15 votantes con robo en el minuto 24.
                 inicial = cliente.post("/init", json={"rng": 201, "num_voters": 15})
                 self.assertEqual(inicial.status_code, 200)
                 self.assertEqual(inicial.json["step"], 0)
                 self.assertEqual(servidor.modelo_actual.votos_robados, 0)
                 self.assertEqual(inicial.json["tally"], {"closed": False, "deposited": 0})
                 traza = []
-                respuesta = inicial
                 for ack in range(25):
-                    # Unity confirma que llegó cada quien que iba caminando
-                    carga = {"ack_step": ack, "agents": [
-                        {"id": a["id"], "arrived": True, "pos": [a["target_x"], a["target_y"]]}
-                        for a in respuesta.json["agents"] if a["command"] == "move"
-                    ]}
                     if ack == 23:
                         def sincronizar(_):
-                            return servidor.app.test_client().post("/sync", json=carga)
+                            return servidor.app.test_client().post("/sync", json={"ack_step": 23})
 
                         with ThreadPoolExecutor(max_workers=4) as ejecutor:
                             respuesta, *reintentos = ejecutor.map(sincronizar, range(4))
@@ -139,7 +133,7 @@ class RoboBoletasTest(unittest.TestCase):
                             self.assertEqual(reintento.status_code, 200)
                             self.assertEqual(reintento.json, respuesta.json)
                     else:
-                        respuesta = cliente.post("/sync", json=carga)
+                        respuesta = cliente.post("/sync", json={"ack_step": ack})
                     self.assertEqual(respuesta.status_code, 200)
                     self.assertEqual(respuesta.json["step"], ack + 1)
                     self.assertEqual(respuesta.json["simulated_time"], ack + 1)
@@ -147,7 +141,7 @@ class RoboBoletasTest(unittest.TestCase):
                     traza.append(respuesta.json)
                     for evento in respuesta.json["events"]:
                         if evento.get("event") == "ballots_stolen":
-                            self.assertEqual(evento, {"event": "ballots_stolen", "t": 19, "station_id": "C1", "votes_lost": 1})
+                            self.assertEqual(evento, {"event": "ballots_stolen", "t": 24, "station_id": "C1", "votes_lost": 1})
                             replay = cliente.post("/sync", json={"ack_step": ack})
                             self.assertEqual(replay.json, respuesta.json)
                             self.assertEqual(servidor.modelo_actual.votos_robados, 1)
@@ -176,24 +170,16 @@ class RoboBoletasTest(unittest.TestCase):
             self.assertEqual(inicio["sim"]["total_voters"], 15)
             primero = cliente.post("/sync", json={"api_version": "1.1", "ack_step": 0}).json
             self.assertEqual(len(primero["agents"]), 1)
-
-            def confirmar_llegada(ack, agente):
-                x, y = agente["target_x"], agente["target_y"]
-                return cliente.post("/sync", json={
-                    "api_version": "1.1", "ack_step": ack,
-                    "agents": {agente["id"]: {"status": "arrived", "physical_x": x, "physical_y": y}},
-                    "events": [{"event": "arrived_at_target", "agent_id": agente["id"], "target_x": x, "target_y": y}],
-                    "crowd_costs": [{"x": x, "y": y, "cost": 2.0}],
-                }).json, (x, y)
-
-            # Primero camina al final de la fila; al llegar se forma y lo llaman a verificación
             agente = primero["agents"][0]
-            self.assertEqual(agente["state"], "en_route")
-            llamado, _ = confirmar_llegada(1, agente)
-            agente = llamado["agents"][0]
-            self.assertEqual((agente["state"], agente["command"]), ("en_route", "move"))
-            segundo, (x, y) = confirmar_llegada(2, agente)
-            self.assertEqual(segundo["sim_time"], 3)
+            x, y = agente["target_x"], agente["target_y"]
+            peticion = {
+                "api_version": "1.1", "ack_step": 1,
+                "agents": {agente["id"]: {"status": "arrived", "physical_x": x, "physical_y": y}},
+                "events": [{"event": "arrived_at_target", "agent_id": agente["id"], "target_x": x, "target_y": y}],
+                "crowd_costs": [{"x": x, "y": y, "cost": 2.0}],
+            }
+            segundo = cliente.post("/sync", json=peticion).json
+            self.assertEqual(segundo["sim_time"], 2)
             self.assertEqual(segundo["agents"][0]["state"], "verifying")
             self.assertEqual(servidor.modelo_actual.crowd_costs, {f"{x},{y}": 2.0})
             eventos = [e for e in segundo["events"] if e["event"] == "verification_started"]

@@ -138,38 +138,12 @@ class FuncionarioTest(unittest.TestCase):
         self.assertIn(str(v.unique_id), respuesta["removed"])
         self.assertFalse(v.vivo)
 
-    def test_llegada_camina_al_final_de_la_fila_antes_de_decidir(self):
-        modelo, (v, *_) = self.crear()
-        final_fila = modelo.mapa_celdas["fila_verificacion"][0]
-        self.assertIsNone(self.agente_sync(modelo, v)[0])  # "En camino": Unity todavía no lo ve
-        with patch.object(v, "decidir_formarse") as decidir:
-            v.llegar()
-            modelo._actualizar_navegacion_filas()
-            # Entra al salón: Unity lo ve caminar al final de la fila y aún no decide
-            agente, _ = self.agente_sync(modelo, v)
-            self.assertEqual((agente["state"], agente["command"]), ("en_route", "move"))
-            self.assertEqual([agente["target_x"], agente["target_y"]], final_fila)
-            decidir.assert_not_called()
-            self.assertFalse(self.eventos(modelo, "joined_queue") + self.eventos(modelo, "abandoned"))
-
-    def test_llegada_se_forma_al_llegar_a_la_fila(self):
-        modelo, (v, *_) = self.crear()
-        v.llegar()
-        with patch.object(v, "decidir_formarse", return_value="Formarse"), \
-                patch.object(modelo, "asignar_verificadores"):
-            self.llegar(modelo, v)
-        self.assertEqual(v.estado, "Esperando verificación")
-        self.assertEqual(list(modelo.fila_verificacion), [v])
-        self.assertEqual(len(self.eventos(modelo, "joined_queue")), 1)
-
     def test_abandono_al_llegar_regresa_a_la_entrada(self):
         modelo, (v, *_) = self.crear()
-        v.llegar()
-        # Llega al final de la fila, ve la fila y decide irse: camina de regreso a la entrada
+        # Nace en la entrada: aun así no debe darse por llegado en el mismo paso
+        self.assertEqual(v.pos, modelo.mapa_celdas["entrada"])
         with patch.object(v, "decidir_formarse", return_value="Abandonar"):
-            self.llegar(modelo, v)
-        self.assertEqual(v.pos, modelo.mapa_celdas["fila_verificacion"][0])
-        self.assertEqual(len(self.eventos(modelo, "abandoned")), 1)
+            v.llegar()
         modelo._actualizar_navegacion_filas()
         self.assertRegresaALaEntrada(modelo, v, {"arrived": True})
 
@@ -189,7 +163,7 @@ class FuncionarioTest(unittest.TestCase):
     def test_abandono_sin_confirmacion_sale_por_timeout(self):
         modelo, (v, *_) = self.crear()
         with patch.object(v, "decidir_formarse", return_value="Abandonar"):
-            v.decidir_en_la_fila()
+            v.llegar()
         for _ in range(modelo.arrival_timeout_steps - 1):
             modelo._actualizar_navegacion_filas()
             self.assertTrue(v.vivo)
@@ -201,7 +175,7 @@ class FuncionarioTest(unittest.TestCase):
     def test_abandono_en_la_fila_no_lleva_reason(self):
         modelo, (v, *_) = self.crear()
         with patch.object(v, "decidir_formarse", return_value="Abandonar"):
-            v.decidir_en_la_fila()
+            v.llegar()
         self.assertNotIn("reason", self.eventos(modelo, "abandoned")[0])
 
     def test_r1_atencion_preferente(self):
