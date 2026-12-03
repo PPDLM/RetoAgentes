@@ -177,9 +177,9 @@ def sync_step():
       200:
         description: Estado actualizado del minuto siguiente (agents, removed, events, tally, stats).
       400:
-        description: bad_request — ack_step inválido, o modelo sin inicializar y ack_step 0.
+        description: bad_request — ack_step inválido (negativo o no entero).
       409:
-        description: Desincronización de pasos (step_mismatch), incluso si el servidor se reinició y ya no hay modelo. Unity debe reiniciar con POST /init.
+        description: Desincronización de pasos (step_mismatch), incluso sin modelo (nunca hubo /init o el servidor se reinició), también con ack_step 0. Unity debe reiniciar con POST /init.
     """
     global modelo_actual
     with bloqueo_modelo:
@@ -191,16 +191,14 @@ def sync_step():
             return error_respuesta("bad_request", "ack_step debe ser un entero no negativo.", 400)
 
         if modelo_actual is None:
-            # Si Unity ya va en un paso > 0 es porque sí hizo /init y el servidor se reinició
-            # a media corrida; con 409 step_mismatch Unity vuelve a llamar /init por su cuenta
-            if ack_step > 0:
-                return jsonify({
-                    "error": "step_mismatch",
-                    "code": "step_mismatch",
-                    "expected_step": 0,
-                    "received_ack_step": ack_step,
-                }), 409
-            return error_respuesta("bad_request", MENSAJE_SIN_MODELO, 400)
+            # Sin modelo (nunca hubo /init o el servidor se reinició), aunque sea el primer paso:
+            # Unity solo vuelve a llamar POST /init por su cuenta cuando recibe 409 step_mismatch
+            return jsonify({
+                "error": "step_mismatch",
+                "code": "step_mismatch",
+                "expected_step": 0,
+                "received_ack_step": ack_step,
+            }), 409
 
 
         # Caso A (Replay): devolver la caché sin avanzar.
