@@ -9,8 +9,9 @@ Se elige con la variable de entorno VOTING_PROFILE (realistic | stress | demo).
 Por defecto es "demo", porque Unity corre 1.5 s por minuto: 600 ticks serían
 15 min reales y 120 ticks son 3 min.
 
-N no sale de aquí: es el num_voters que manda Unity en /init. El "N" de cada
-perfil es solo para los experimentos por lotes (batch_run).
+N no sale de aquí: es el num_voters que manda Unity en /init (por defecto 425, los
+emitidos de la casilla 0024 B1; ver config_casilla.py y calibracion_electoral.md).
+El "N" de cada perfil es solo para los experimentos por lotes (batch_run).
 """
 
 ESTADOS_CLIMA = ["clear", "light_rain", "heavy_rain", "storm"]
@@ -18,7 +19,7 @@ ESTADOS_CLIMA = ["clear", "light_rain", "heavy_rain", "storm"]
 PERFILES_LLEGADAS = {
     # ------------------------------------------------------------------ realista
     "realistic": {
-        "N_experimentos": 458,                     # 750 × 61.05 % (2)
+        "N_experimentos": 425,                     # votaron en la casilla 0024 B1, Jalisco 2024 (1)
         "T": 600,                                  # 8:00–18:00, LGIPE art. 285 (1)
         "pesos_horarios": [0.85, 1.40, 1.40, 1.15, 1.15,
                            0.70, 0.70, 1.05, 1.05, 0.75],   # perfil bimodal (3)
