@@ -24,8 +24,8 @@ ESTADOS_DE_SALIDA = ("Finalizado", "Abandonó", "Evacuado")
 # --- Funcionario de verificación (lista nominal) ---
 # PROBABILIDAD_NO_EN_LISTA viene de config_casilla.py (supuesto documentado ahí)
 # Valor del campo "reason" del evento "abandoned" cuando el funcionario rechaza al votante.
-# PENDIENTE: confirmar con Unity (Raymundo) qué valores acepta.
-MOTIVO_RECHAZO_LISTA = "not_in_voter_list"
+# El contrato v1.1 acepta "long_wait" | "not_on_list".
+MOTIVO_RECHAZO_LISTA = "not_on_list"
 UMBRAL_FILA_LARGA = 5  # Desde cuántas personas en fila el funcionario agiliza la revisión
 POSICIONES_ATENCION_PREFERENTE = 3  # Hasta qué lugar de la fila busca adultos mayores para llamarlos primero
 DURACION_RECHAZO = 1  # Minutos que la mesa queda ocupada explicándole al votante por qué no puede votar
@@ -120,7 +120,9 @@ class Votante(mesa.Agent):
         destino = list(celda)
         if destino != self.celda_destino:
             self.pasos_en_transito = 0
-        if self.pos == destino:
+        # Quien se va (p. ej. abandona y regresa a la entrada donde nació) espera la
+        # confirmación de Unity aunque pos == destino, para que Unity lo vea con "move"
+        if self.pos == destino and self.estado not in ESTADOS_DE_SALIDA:
             self.celda_destino = destino
             self.orden = "hold"
             self.llego_a_destino = True
@@ -273,7 +275,7 @@ class Votante(mesa.Agent):
 
         self.estado = "Abandonó"
         self.salida = self.model.time
-        self.mover_a(self.model.mapa_celdas["salida"])
+        self.mover_a(self.model.mapa_celdas["entrada"])
         self.model.registrar_evento(
             tipo="abandoned",
             votante=self,
