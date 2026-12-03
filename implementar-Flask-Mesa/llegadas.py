@@ -32,7 +32,7 @@ import math
 import os
 from random import Random
 
-from perfiles_llegadas import ESTADOS_CLIMA, PERFILES_LLEGADAS
+from perfiles_llegadas import ESTADOS_CLIMA, PERFILES_LLEGADAS, TIEMPOS_SERVICIO_BASE
 
 FUERA_DE_LA_PUERTA = [10, 0]          # D_IN: Unity los hace aparecer afuera
 
@@ -86,6 +86,8 @@ def configurar(model, perfil=None):
     # los sorteos de la jornada, del robo ni del sismo, y las pruebas de los demás siguen igual.
     r = model.random_llegadas = Random(f"llegadas:{model.random.getstate()!r}")
     model.cfg_llegadas = cfg
+    # Tiempos de verificación, mampara y urna: los del perfil o, si no trae, los originales del .py
+    model.tiempos_servicio = {**TIEMPOS_SERVICIO_BASE, **cfg.get("tiempos_servicio", {})}
     model.duracion_jornada = cfg["T"]
     model.edad_prioridad = cfg["edad_prioridad"]
     model.clima = "clear"

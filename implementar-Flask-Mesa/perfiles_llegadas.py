@@ -16,11 +16,21 @@ El "N" de cada perfil es solo para los experimentos por lotes (batch_run).
 
 ESTADOS_CLIMA = ["clear", "light_rain", "heavy_rain", "storm"]
 
+# Minutos de servicio (randint min, max) que usan el Funcionario (verificación) y el modelo
+# (mampara y urna). Son los valores originales del .py; un perfil puede reemplazarlos con
+# "tiempos_servicio".
+TIEMPOS_SERVICIO_BASE = {"verificacion": (2, 7), "mampara": (3, 9), "urna": (1, 3)}
+
 PERFILES_LLEGADAS = {
     # ------------------------------------------------------------------ realista
     "realistic": {
         "N_experimentos": 425,                     # votaron en la casilla 0024 B1, Jalisco 2024 (1)
         "T": 600,                                  # 8:00–18:00, LGIPE art. 285 (1)
+        # Calibrado para que la casilla 0024 B1 atienda a sus 425 votantes en las 10 h (0.71/min)
+        # con 3 mesas, 2 mamparas y 1 urna. Con los tiempos base (2–7, 3–9, 1–3) la mampara solo
+        # atiende ~20 por hora y la jornada se alarga a ~19.5 h. No hay medición directa de estos
+        # tiempos: salen de ajustar la capacidad al resultado oficial de la casilla (2).
+        "tiempos_servicio": {"verificacion": (1, 3), "mampara": (1, 3), "urna": (1, 1)},
         "pesos_horarios": [0.85, 1.40, 1.40, 1.15, 1.15,
                            0.70, 0.70, 1.05, 1.05, 0.75],   # perfil bimodal (3)
         # DTMC por minuto, filas = estado actual, columnas = siguiente (3–4)

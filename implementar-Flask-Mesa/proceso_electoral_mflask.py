@@ -363,7 +363,7 @@ class Funcionario(mesa.Agent):
     # R2: Decide cuánto tarda la revisión según lo que percibe.
     # Si la fila es larga agiliza (-1 min); si el votante es adulto mayor le ayuda (+1 min).
     def decidir_duracion(self, votante: "Votante", largo_fila: int) -> int:
-        duracion = self.random.randint(2, 7)
+        duracion = self.random.randint(*self.model.tiempos_servicio["verificacion"])  # perfil (José); base 2–7
         if largo_fila >= UMBRAL_FILA_LARGA:
             duracion -= 1
         if votante.prioridad:
@@ -841,7 +841,7 @@ class ProcesoElectoralModel(mesa.Model):
             votante = self.fila_mampara.popleft()
             self.mamparas[idx] = False
             votante.recurso_asignado = idx
-            votante.duracion_pendiente = self.random.randint(3, 9)
+            votante.duracion_pendiente = self.random.randint(*self.tiempos_servicio["mampara"])  # perfil (José); base 3–9
             votante.estado = "Yendo a mampara"
             votante.mover_a(self.mapa_celdas["mamparas"][idx])
 
@@ -858,7 +858,7 @@ class ProcesoElectoralModel(mesa.Model):
             votante = self.fila_casilla.popleft()
             self.casillas[idx].disponible = False
             votante.recurso_asignado = idx
-            votante.duracion_pendiente = self.random.randint(1, 3)
+            votante.duracion_pendiente = self.random.randint(*self.tiempos_servicio["urna"])  # perfil (José); base 1–3
             votante.estado = "Yendo a casilla"
             votante.mover_a(self.mapa_celdas["casillas"][idx])
 
